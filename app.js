@@ -32,6 +32,7 @@ $("passB").value="1";
 let image=landscapeSample(), filename="Alpine Lake · 示例图";
 let customPalette=["#000000","#ffffff","#dc0000"];
 let panX=0,panY=0, revision=0, timer=0, worker=null, result=null;
+let screenAngle = Number($("screenOrientation").value);
 let port=null, sending=null, portBusy=false, importing=0;
 const workerSource="const convertImage="+convertImage.toString()+
 ";onmessage=e=>{try{const r=convertImage(e.data);postMessage(r,[r.idx.buffer,r.rgba.buffer])}catch(e){postMessage({error:e.message})}}";
@@ -69,7 +70,9 @@ function settings(p) {
   if(mode==="black") pairs=[[0,0],[4,0]];
   if(mode==="solid") pairs=[[Number($("passA").value),Number($("passB").value)]];
   const palette=pairs ? pairs.map(([a,b,color])=>color || approx(a,b)) : p.colors;
-  return {e6,mode,diagnostic,pairs,palette};
+  const orientation = screenAngle;
+  const view = orientation % 180 === 0 ? {w:p.w, h:p.h} : {w:p.h, h:p.w};
+  return {e6,mode,diagnostic,pairs,palette,orientation,view};
 }
 function setButtons() {
   const busy=Boolean(sending) || portBusy;
@@ -105,7 +108,7 @@ function sync(p,s) {
   $("mode").hidden=$("modeLabel").hidden=!s.e6;
   $("pairInputs").hidden=s.mode!=="solid";
   $("reverseLabel").hidden=!s.pairs;
-  $("resolution").textContent=p.w+" × "+p.h;
+  $("resolution").textContent=s.view.w+" × "+s.view.h;
   $("byteSize").textContent=p.bytes.toLocaleString()+" B";
   $("paletteCount").textContent=s.palette.length+(s.pairs ? " 个驱动状态" : " 色");
   showPalette(s.palette,!p.id);
@@ -117,38 +120,42 @@ function sync(p,s) {
   $("filename").textContent=filename;
   $("sourceInfo").textContent=image.width+" × "+image.height+" px";
 }
-function compose(p) {
-  source.width=p.w;source.height=p.h;
-  inputCtx.fillStyle="#ffffff"; inputCtx.fillRect(0,0,p.w,p.h);
+function compose({w,h}) {
+  source.width=w;source.height=h;
+  inputCtx.fillStyle="#ffffff"; inputCtx.fillRect(0,0,w,h);
   const angle=Number($("rotation").value), swap=angle%180!==0;
   const iw=swap ? image.height : image.width, ih=swap ? image.width : image.height;
   const fit=$("fit").value, zoom=Number($("zoom").value)/100;
-  const factor=(fit==="cover" ? Math.max : Math.min)(p.w/iw,p.h/ih);
-  const sx=fit==="stretch" ? p.w/iw : factor, sy=fit==="stretch" ? p.h/ih : factor;
-  inputCtx.save();inputCtx.translate(p.w*(.5+panX),p.h*(.5+panY));
+  const factor=(fit==="cover" ? Math.max : Math.min)(w/iw,h/ih);
+  const sx=fit==="stretch" ? w/iw : factor, sy=fit==="stretch" ? h/ih : factor;
+  inputCtx.save();inputCtx.translate(w*(.5+panX),h*(.5+panY));
   inputCtx.scale(sx*zoom,sy*zoom);inputCtx.rotate(angle*Math.PI/180);
   inputCtx.imageSmoothingQuality="high";
   inputCtx.drawImage(image,-image.width/2,-image.height/2);
   inputCtx.restore();
 }
-function diagnosticPixels(p,s) {
-  const idx=new Uint8Array(p.w*p.h);
-  for(let y=0; y<p.h; y++) for(let x=0; x<p.w; x++) {
-    if(s.mode==="chart") idx[y*p.w+x]=Math.floor(y*6/p.h)*6+Math.floor(x*6/p.w);
-    if(s.mode==="black") idx[y*p.w+x]=Number(x>=p.w/2);
+function diagnosticPixels({w,h},s) {
+  const idx=new Uint8Array(w*h);
+  for(let y=0; y<h; y++) for(let x=0; x<w; x++) {
+    if(s.mode==="chart") idx[y*w+x]=Math.floor(y*6/h)*6+Math.floor(x*6/w);
+    if(s.mode==="black") idx[y*w+x]=Number(x>=w/2);
   }
   return idx;
 }
 function complete(p,s,idx,rgba) {
   const reverse=Boolean(s.pairs && $("reverse").checked);
-  const frame=EINK.encode(p,idx,s.pairs,reverse);
+  const frame=EINK.encode(p,idx,s.pairs,reverse,s.orientation);
   if (!rgba || reverse) {
     const rgb=s.palette.map((color,i)=>hexRgb(reverse ? approx(s.pairs[i][1],s.pairs[i][0]) : color));
     rgba=new Uint8ClampedArray(idx.length*4);
     idx.forEach((v,i)=>{const c=rgb[v];rgba[4*i]=c[0];rgba[4*i+1]=c[1];rgba[4*i+2]=c[2];rgba[4*i+3]=255;});
   }
-  output.width=p.w;output.height=p.h;outputCtx.putImageData(new ImageData(rgba,p.w,p.h),0,0);
-  result={p,frame};
+  const {w,h}=s.view;
+  output.width=w;output.height=h;outputCtx.putImageData(new ImageData(rgba,w,h),0,0);
+  const housing = $("screenHousing");
+  housing.style.setProperty("--screen-ratio", String(w / h));
+  housing.dataset.angle = String(s.orientation);
+  result={p,frame,view:s.view,orientation:s.orientation};
   $("status").textContent=s.diagnostic || reverse ? "已就绪 · 双帧颜色为估算" : "已就绪";
   setButtons();
 }
@@ -159,7 +166,7 @@ function schedule() {
   const custom=$("profile").value==="0";
   $("customLayout").hidden=$("customSize").hidden=$("customColors").hidden=!custom;
   let p,s;
-  try { p=profile(); s=settings(p); sync(p,s);compose(p); }
+  try { p=profile(); s=settings(p); sync(p,s);compose(s.view); }
   catch(e) {
     $("byteSize").textContent="—"; $("resolution").textContent="—";
     $("status").textContent=e.message;
@@ -168,14 +175,15 @@ function schedule() {
   $("status").textContent="正在转换…";
   timer=setTimeout(()=>{
     try {
-      if(s.diagnostic) {complete(p,s,diagnosticPixels(p,s),null);return;}
+      const {w,h}=s.view;
+      if(s.diagnostic) {complete(p,s,diagnosticPixels(s.view,s),null);return;}
       const options={method:$("method").value,pattern:$("pattern").value,cell:Number($("cell").value),
         strength:Number($("strength").value),serpentine:$("serpentine").checked,invert:$("invert").checked,
         chroma:Number($("chroma").value)/100,tolerance:Number($("tolerance").value)/100};
       for(const [id] of sliderDefs) options[id]=Number($(id).value);
       if(s.mode==="measured") options.calibration=E6Measurement;
       if(s.mode==="soft") options.softPairs=EINK.extended;
-      const pixels=inputCtx.getImageData(0,0,p.w,p.h).data;
+      const pixels=inputCtx.getImageData(0,0,w,h).data;
       worker=new Worker(workerURL);
       worker.onmessage=({data})=>{
         if(version!==revision) return;
@@ -184,7 +192,7 @@ function schedule() {
         catch(e) { $("status").textContent=e.message; }
       };
       worker.onerror=e=>{if(version===revision){worker.terminate();worker=null;$("status").textContent="转换失败："+e.message;}};
-      worker.postMessage({pixels,w:p.w,h:p.h,palette:s.palette,options},[pixels.buffer]);
+      worker.postMessage({pixels,w,h,palette:s.palette,options},[pixels.buffer]);
     } catch(e) {$("status").textContent="转换失败："+e.message;}
   },75);
 }
@@ -198,6 +206,16 @@ $("sizePreset").onchange=()=>{
   $("width").value=w;$("height").value=h;schedule();
 };
 $("reset").onclick=()=>{resetControls();schedule();};
+$("screenOrientation").onchange = event => {
+  const next = Number(event.target.value);
+  const delta = (next - screenAngle + 360) % 360;
+  screenAngle = next;
+  const photo = $("rotation");
+  photo.value = String((Number(photo.value) + delta) % 360);
+  // Pan is a fraction of the displayed width and height; turn it with the photo.
+  for (let angle = 0; angle < delta; angle += 90) [panX, panY] = [-panY, panX];
+  schedule();
+};
 for (const id of ["profile","mode","passA","passB","reverse","method","serpentine","pattern","cell","rotation","fit","invert","scan","packing","flipX","flipY","negative"]) {
   $(id).addEventListener("change",()=>{if(id==="profile") panX=panY=0;schedule();});
 }
@@ -267,8 +285,9 @@ $("extract").onclick=()=>{
 };
 $("download").onclick=async()=>{
   if(!result) return;
-  const {p,frame}=result, format=$("format").value;
-  const base=filename.replace(/\.[^.]+$/,"").replace(/[^\w\u3400-\u9fff-]+/g,"_")+"_"+p.w+"x"+p.h;
+  const {p,frame,view,orientation}=result, format=$("format").value;
+  const size=format==="png" ? view : p;
+  const base=filename.replace(/\.[^.]+$/,"").replace(/[^\w\u3400-\u9fff-]+/g,"_")+"_"+size.w+"x"+size.h+(orientation ? "_rot"+orientation : "");
   try {
     let blob;
     if(format==="png") blob=await new Promise(resolve=>output.toBlob(resolve,"image/png"));
