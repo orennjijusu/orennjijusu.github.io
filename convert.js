@@ -1,6 +1,6 @@
 "use strict";
 
-// Self-contained so the same function can run in a Blob worker from file://.
+// The converter and its opt-in variant are embedded in the file:// Blob worker.
 function convertImage({pixels, w, h, palette, options}) {
   const clip = v => Math.max(0, Math.min(255,v));
   const lum = (r,g,b) => .299*r+.587*g+.114*b;
@@ -159,6 +159,13 @@ function convertImage({pixels, w, h, palette, options}) {
     return rand(x+y*w,x*7+y*3)<s1/(s1+s2) ? best : second;
   }
 
+  if (method === "jarvis-v0.0.1" || method === "ordered-v0.0.1") {
+    return convertDitherV001(work, w, h, rgb, options, kernels.jarvis, threshold);
+  }
+  if (method === "jarvis-v0.0.2" || method === "ordered-v0.0.2") {
+    return convertDitherV002(work, w, h, rgb, options, kernels.jarvis, threshold, bayer);
+  }
+
   // Project source colors onto measured lines between pairs of E6 drive states.
   // Hue restrictions and the paper-white transform follow workers/gen_worker.py.
   const calibration=options.calibration;
@@ -255,6 +262,219 @@ function convertImage({pixels, w, h, palette, options}) {
         }
       }
     }
+  }
+  return {idx,rgba};
+}
+// Experimental palette selection and error diffusion. Original method IDs never enter here.
+function convertDitherV001(source, w, h, rgb, options, jarvis, threshold) {
+  const {calibration, strength = 100, serpentine = true} = options;
+  const ordered = options.method === "ordered-v0.0.1";
+  const linear = Array.from({length:256}, (_, i) => i <= 10 ? i / 3294.6 : ((i / 255 + .055) / 1.055) ** 2.4);
+  function toWorkingColor(r, g, b, out) {
+    if (calibration) {
+      for (let k = 0; k < 3; k++) {
+        const row = calibration.matrix[k];
+        out[k] = row[0]*linear[r] + row[1]*linear[g] + row[2]*linear[b];
+      }
+    } else {
+      out[0] = linear[r]; out[1] = linear[g]; out[2] = linear[b];
+    }
+    return out;
+  }
+  const inks = calibration ? calibration.states.map(state => state[3])
+    : rgb.map(([r,g,b]) => toWorkingColor(r, g, b, []));
+  const pairs = [];
+  if (ordered) {
+    for (let a = 0; a < inks.length; a++) for (let b = a+1; b < inks.length; b++) {
+      const start = inks[a], end = inks[b];
+      const dx = end[0]-start[0], dy = end[1]-start[1], dz = end[2]-start[2];
+      const length2 = dx*dx + dy*dy + dz*dz;
+      if (length2 > 0) pairs.push({a,b,start,dx,dy,dz,inverse:1/length2});
+    }
+  }
+  const mixCache = new Map();
+  function bestMixture(color, key) {
+    const cached = mixCache.get(key);
+    if (cached) return cached;
+    let bestError = Infinity, first = 0, second = 0, fraction = 0;
+    for (const pair of pairs) {
+      const x = color[0]-pair.start[0], y = color[1]-pair.start[1], z = color[2]-pair.start[2];
+      const t = Math.max(0, Math.min(1, (x*pair.dx + y*pair.dy + z*pair.dz) * pair.inverse));
+      const error = (x-t*pair.dx)**2 + (y-t*pair.dy)**2 + (z-t*pair.dz)**2;
+      if (error < bestError) {
+        bestError = error; first = pair.a; second = pair.b; fraction = t;
+      }
+    }
+    const mix = {first, second, fraction};
+    if (mixCache.size < 8192) mixCache.set(key, mix);
+    return mix;
+  }
+  // The Jarvis kernel reaches at most two rows ahead.
+  const rowStride = w*3;
+  const errors = ordered ? null : new Float32Array(3*rowStride);
+  const diffusion = strength / (100*jarvis.divisor);
+  const lo = [0,1,2].map(k => Math.min(...inks.map(c=>c[k])));
+  const hi = [0,1,2].map(k => Math.max(...inks.map(c=>c[k])));
+  const color = [0,0,0];
+  const idx = new Uint8Array(w*h), rgba = new Uint8ClampedArray(w*h*4);
+  for (let y = 0; y < h; y++) {
+    const dir = !ordered && serpentine && y%2 ? -1 : 1;
+    for (let col = 0; col < w; col++) {
+      const x = dir === 1 ? col : w-col-1;
+      const i = y*w+x, j = 3*i;
+      const r = Math.round(source[j]), g = Math.round(source[j+1]), b = Math.round(source[j+2]);
+      toWorkingColor(r, g, b, color);
+      let best = 0;
+      if (ordered) {
+        const mix = bestMixture(color, (r<<16)|(g<<8)|b);
+        best = threshold(x,y) < mix.fraction ? mix.second : mix.first;
+      } else {
+        const slot = (y%3)*rowStride+3*x;
+        for (let k = 0; k < 3; k++) {
+          color[k] = Math.min(hi[k], Math.max(lo[k], color[k]+errors[slot+k]));
+          errors[slot+k] = 0;
+        }
+        let bestError = Infinity;
+        for (let n = 0; n < inks.length; n++) {
+          const c = inks[n];
+          const error = ((color[0]-c[0])**2 + (color[1]-c[1])**2 + (color[2]-c[2])**2) / (options.weights?.[n] ?? 1);
+          if (error < bestError) { bestError = error; best = n; }
+        }
+        if (diffusion > 0) {
+          const ink = inks[best];
+          for (const [dx,dy,weight] of jarvis.taps) {
+            const nx = x+dir*dx, ny = y+dy;
+            if (nx < 0 || nx >= w || ny >= h) continue;
+            const neighbor = 3*(ny*w+nx);
+            const edge = Math.abs(source[j]-source[neighbor]) + Math.abs(source[j+1]-source[neighbor+1]) + Math.abs(source[j+2]-source[neighbor+2]);
+            // Use preprocessed source colors, so dots already drawn cannot create false edges.
+            const share = diffusion*weight / (1+(edge/64)**2);
+            const next = (ny%3)*rowStride+3*nx;
+            for (let k = 0; k < 3; k++) errors[next+k] += (color[k]-ink[k])*share;
+          }
+        }
+      }
+      idx[i] = best;
+      const ink = rgb[best];
+      rgba[4*i] = ink[0]; rgba[4*i+1] = ink[1]; rgba[4*i+2] = ink[2]; rgba[4*i+3] = 255;
+    }
+  }
+  return {idx,rgba};
+}
+function convertDitherV002(source, w, h, rgb, options, jarvis, threshold, bayer) {
+  const {calibration, cell = 4, pattern, strength = 100, serpentine = true} = options;
+  const ordered = options.method === "ordered-v0.0.2";
+  const linear = Array.from({length:256}, (_, i) => i <= 10 ? i / 3294.6 : ((i / 255 + .055) / 1.055) ** 2.4);
+  const paper = calibration?.matrix.map(row => row[0] + row[1] + row[2]);
+
+  // Both transforms are linear in light so an area-weighted mixture stays on the segment.
+  function measuredColor(x, y, z, out) {
+    out[0] = y / paper[1];
+    out[1] = x / paper[0] - out[0];
+    out[2] = z / paper[2] - out[0];
+    return out;
+  }
+  function sourceColor(r, g, b, out) {
+    const R = linear[r], G = linear[g], B = linear[b];
+    if (calibration) {
+      const [x,y,z] = calibration.matrix;
+      return measuredColor(x[0]*R + x[1]*G + x[2]*B, y[0]*R + y[1]*G + y[2]*B,
+        z[0]*R + z[1]*G + z[2]*B, out);
+    }
+    out[0] = .2126*R + .7152*G + .0722*B;
+    out[1] = R-G;
+    out[2] = B-G;
+    return out;
+  }
+  const inks = calibration ? calibration.states.map(s => measuredColor(...s[3], []))
+    : rgb.map(c => sourceColor(...c, []));
+  const idx = new Uint8Array(w*h), rgba = new Uint8ClampedArray(w*h*4);
+  const target = [0,0,0];
+  if (ordered) {
+    // Checker and maze reverse in alternating cells. Rank ties inside the full repeat.
+    const side = (pattern === "checker" || pattern === "maze") ? 2*cell : cell;
+    const count = side*side;
+    const sites = Array.from({length:count}, (_, i) => {
+      const x = i%side, y = Math.floor(i/side);
+      return {i, band:threshold(x,y), tie:bayer(x,y,side)};
+    });
+    sites.sort((a,b) => a.band-b.band || a.tie-b.tie);
+    const ranks = new Uint16Array(count);
+    sites.forEach((site, rank) => { ranks[site.i] = rank; });
+    const pairs = [];
+    for (let a = 0; a < inks.length; a++) for (let b = a+1; b < inks.length; b++) {
+      const start = inks[a], end = inks[b];
+      const dx = end[0]-start[0], dy = end[1]-start[1], dz = end[2]-start[2];
+      const norm = dx*dx + dy*dy + dz*dz;
+      if (norm > 0) pairs.push({a,b,start,dx,dy,dz,norm,scale:count/norm});
+    }
+    const cache = new Map();
+    function chooseMixture() {
+      let bestError = Infinity, bestVariance = Infinity;
+      let a = 0, b = 0, dots = 0;
+      for (const p of pairs) {
+        const x = target[0]-p.start[0], y = target[1]-p.start[1], z = target[2]-p.start[2];
+        const n = Math.max(0, Math.min(count, Math.round((x*p.dx + y*p.dy + z*p.dz)*p.scale)));
+        const fraction = n/count;
+        const error = (x-fraction*p.dx)**2 + (y-fraction*p.dy)**2 + (z-fraction*p.dz)**2;
+        const variance = fraction*(1-fraction)*p.norm;
+        if (error < bestError || (error === bestError && variance < bestVariance)) {
+          bestError = error; bestVariance = variance;
+          a = p.a; b = p.b; dots = n;
+        }
+      }
+      return {a,b,dots};
+    }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y*w+x, j = i*3;
+      const r = Math.round(source[j]), g = Math.round(source[j+1]), b = Math.round(source[j+2]);
+      const key = (r<<16) | (g<<8) | b;
+      let mix = cache.get(key);
+      if (!mix) {
+        sourceColor(r,g,b,target);
+        mix = chooseMixture();
+        if (cache.size < 8192) cache.set(key, mix);
+      }
+      idx[i] = ranks[(y%side)*side + x%side] < mix.dots ? mix.b : mix.a;
+    }
+  } else {
+    const lo = [0,1,2].map(k => Math.min(...inks.map(c => c[k])));
+    const hi = [0,1,2].map(k => Math.max(...inks.map(c => c[k])));
+    const row = 3*w, errors = new Float32Array(3*row);
+    const diffusion = strength / (100*jarvis.divisor);
+    for (let y = 0; y < h; y++) {
+      const dir = serpentine && y%2 ? -1 : 1;
+      for (let col = 0; col < w; col++) {
+        const x = dir === 1 ? col : w-1-col;
+        const i = y*w+x, j = 3*i, slot = (y%3)*row + 3*x;
+        sourceColor(Math.round(source[j]), Math.round(source[j+1]), Math.round(source[j+2]), target);
+        for (let k = 0; k < 3; k++) {
+          target[k] = Math.max(lo[k], Math.min(hi[k], target[k] + errors[slot+k]));
+          errors[slot+k] = 0;
+        }
+        let best = 0, bestError = Infinity;
+        for (let n = 0; n < inks.length; n++) {
+          const ink = inks[n];
+          const error = ((target[0]-ink[0])**2 + (target[1]-ink[1])**2 + (target[2]-ink[2])**2) / (options.weights?.[n] ?? 1);
+          if (error < bestError) { best = n; bestError = error; }
+        }
+        idx[i] = best;
+        if (!diffusion) continue;
+        for (const [dx,dy,weight] of jarvis.taps) {
+          const nx = x+dir*dx, ny = y+dy;
+          if (nx < 0 || nx >= w || ny >= h) continue;
+          const neighbor = 3*(ny*w+nx);
+          const edge = Math.abs(source[j]-source[neighbor]) + Math.abs(source[j+1]-source[neighbor+1]) + Math.abs(source[j+2]-source[neighbor+2]);
+          const share = diffusion*weight / (1+(edge/64)**2);
+          const next = (ny%3)*row + 3*nx;
+          for (let k = 0; k < 3; k++) errors[next+k] += (target[k]-inks[best][k])*share;
+        }
+      }
+    }
+  }
+  for (let i = 0; i < idx.length; i++) {
+    const ink = rgb[idx[i]];
+    rgba[4*i] = ink[0]; rgba[4*i+1] = ink[1]; rgba[4*i+2] = ink[2]; rgba[4*i+3] = 255;
   }
   return {idx,rgba};
 }

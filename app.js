@@ -67,7 +67,7 @@ let customPalette=["#000000","#ffffff","#dc0000"];
 let panX=0,panY=0, revision=0, timer=0, worker=null, result=null;
 let screenAngle = Number($("screenOrientation").value);
 let port=null, sending=null, portBusy=false, importing=0;
-const workerSource="const convertImage="+convertImage.toString()+
+const workerSource=[convertDitherV001,convertDitherV002,convertImage].map(fn=>fn.toString()).join("\n")+
 ";onmessage=e=>{try{const r=convertImage(e.data);postMessage(r,[r.idx.buffer,r.rgba.buffer])}catch(e){postMessage({error:e.message})}}";
 const workerURL=URL.createObjectURL(new Blob([workerSource],{type:"text/javascript"}));
 const serialAvailable=Boolean(navigator.serial && window.isSecureContext);
@@ -146,9 +146,13 @@ function sync(p,s) {
   $("paletteCount").textContent=s.palette.length+(s.pairs ? " 个驱动状态" : " 色");
   showPalette(s.palette,!p.id);
   $("method").disabled=s.diagnostic;
-  const diffusion=$("diffusionMethods").contains($("method").selectedOptions[0]);
-  $("diffusion").hidden=s.diagnostic || !diffusion;
-  $("ordered").hidden=s.diagnostic || $("method").value!=="ordered";
+  const selectedMethod=$("method").selectedOptions[0];
+  const note=$("methodNote");
+  const description="版本说明 · "+selectedMethod.dataset.note;
+  if(note.textContent!==description) note.textContent=description;
+  note.hidden=s.diagnostic;
+  $("diffusion").hidden=s.diagnostic || !$("diffusionMethods").contains(selectedMethod);
+  $("ordered").hidden=s.diagnostic || !$("orderedMethods").contains(selectedMethod);
   $("lumaOptions").hidden=s.diagnostic || s.mode==="measured" || $("method").value!=="luma";
   $("filename").textContent=filename;
   $("sourceInfo").textContent=image.width+" × "+image.height+" px";
@@ -362,18 +366,26 @@ stage.addEventListener("wheel", event => {
   if (gesture) rebaseGesture();
 }, {passive:false});
 
-async function loadImage(file) {
-  if(!file) return;
+async function loadImageSource(url, name, testChart = false) {
   const ticket=++importing;
-  const url=URL.createObjectURL(file);
   try {
     const next=new Image();next.src=url;await next.decode();
     if(ticket!==importing) return;
     if(!next.naturalWidth || !next.naturalHeight) throw Error("图片没有有效尺寸");
-    image=next; filename=file.name; resetControls(); updateView(0, 0, 100); schedule();
+    image=next;
+    filename=name;
+    if(testChart && $("method").disabled) $("mode").value="base";
+    $("chooseTestMethod").hidden=!testChart;
+    resetControls(); updateView(0, 0, 100); schedule();
   } catch(e) { if(ticket===importing) $("status").textContent="无法读取图片，请尝试 PNG、JPEG 或 WebP。"; }
-  finally {URL.revokeObjectURL(url);}
 }
+async function loadImage(file) {
+  if(!file) return;
+  const url=URL.createObjectURL(file);
+  try { await loadImageSource(url, file.name); }
+  finally { URL.revokeObjectURL(url); }
+}
+$("loadTestChart").onclick=()=>loadImageSource(ditherTestChartURL, "E6 抖动对照测试图", true);
 $("import").onclick=()=>$("file").click();
 $("file").onchange=e=>{loadImage(e.target.files[0]);e.target.value="";};
 for(const type of ["dragenter","dragover"]) document.addEventListener(type,e=>{e.preventDefault();$("stage").classList.add("dragging");});
