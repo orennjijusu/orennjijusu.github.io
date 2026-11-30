@@ -67,7 +67,8 @@ let customPalette=["#000000","#ffffff","#dc0000"];
 let panX=0,panY=0, revision=0, timer=0, worker=null, result=null;
 let screenAngle = Number($("screenOrientation").value);
 let port=null, sending=null, portBusy=false, importing=0;
-const workerSource=[convertDitherV001,convertDitherV002,convertImage].map(fn=>fn.toString()).join("\n")+
+const workerSource=[convertDitherV001,convertDitherV002,spatialMixPlanner,blueNoiseRanks,
+  riemersmaDither,graphicRegions,mapPanelLightness,convertImage].map(fn=>fn.toString()).join("\n")+
 ";onmessage=e=>{try{const r=convertImage(e.data);postMessage(r,[r.idx.buffer,r.rgba.buffer])}catch(e){postMessage({error:e.message})}}";
 const workerURL=URL.createObjectURL(new Blob([workerSource],{type:"text/javascript"}));
 const serialAvailable=Boolean(navigator.serial && window.isSecureContext);
@@ -85,8 +86,50 @@ function profile() {
 }
 function hexRgb(color) { return [1,3,5].map(i=>parseInt(color.slice(i,i+2),16)); }
 function toHex(rgb) { return "#"+rgb.map(n=>Math.round(n).toString(16).padStart(2,"0")).join(""); }
-function approx(a,b) {
-  const state=[...E6Measurement.states,...EINK.extended].find(p=>p[0]===a && p[1]===b);
+const panelSettings = new Map();
+for (const id of [4,5]) {
+  let data={};
+  try {
+    const saved=JSON.parse(localStorage.getItem("eink-panel-v1-"+id));
+    if (saved) data={toneMap:saved.toneMap===true, calibration:saved.calibration && readPanelCalibration(saved.calibration,id)};
+  } catch { /* A blocked store or an invalid profile uses the shared reference. */ }
+  panelSettings.set(id,data);
+}
+function savePanel(id, changes) {
+  const data={...panelSettings.get(id),...changes};
+  panelSettings.set(id,data);
+  try { localStorage.setItem("eink-panel-v1-"+id,JSON.stringify(data)); }
+  catch { $("calMessage").textContent="本次设置已生效。浏览器存储不可用，关闭页面后需重新设置。"; }
+  schedule();
+}
+$("toneMap").onchange=()=>savePanel(profile().id,{toneMap:$("toneMap").checked});
+$("exportCalibration").onclick=()=>{
+  const id=profile().id;
+  const record={version:1,profileId:id,...(panelSettings.get(id).calibration || E6Measurement)};
+  const url=URL.createObjectURL(new Blob([JSON.stringify(record,null,2)],{type:"application/json"}));
+  const link=document.createElement("a"); link.href=url; link.download="E6-"+id+"-calibration.json";
+  link.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+$("importCalibration").onclick=()=>$("calFile").click();
+let calibrationRevision=0;
+$("calFile").onchange=async event=>{
+  const file=event.target.files[0], id=profile().id, ticket=++calibrationRevision;
+  event.target.value="";
+  if (!file) return;
+  try {
+    if (file.size>65536) throw Error("标定文件超过 64 KB。");
+    const cal=readPanelCalibration(JSON.parse(await file.text()),id);
+    if (ticket!==calibrationRevision) return;
+    $("calMessage").textContent="已载入本屏标定。";
+    savePanel(id,{calibration:cal});
+  } catch(e) { if (ticket===calibrationRevision) $("calMessage").textContent="导入失败："+e.message; }
+};
+$("clearCalibration").onclick=()=>{
+  calibrationRevision++; $("calMessage").textContent="已恢复共享参考。";
+  savePanel(profile().id,{calibration:null,toneMap:false});
+};
+function approx(a,b,calibration=E6Measurement) {
+  const state=[...calibration.states,...EINK.extended].find(p=>p[0]===a && p[1]===b);
   if (state) return state[2];
   const ink=EINK.profiles[4].colors;
   const first=hexRgb(ink[a]),second=hexRgb(ink[b]);
@@ -98,14 +141,16 @@ function settings(p) {
   const diagnostic=["chart","black","solid"].includes(mode);
   let pairs=null;
   if(mode==="extended" || mode==="soft") pairs=EINK.extended;
-  if(mode==="measured") pairs=E6Measurement.states;
+  const panel=panelSettings.get(p.id);
+  const calibration=panel?.calibration || E6Measurement;
+  if(mode==="measured") pairs=calibration.states;
   if(mode==="chart") pairs=Array.from({length:36},(_,i)=>[Math.floor(i/6),i%6]);
   if(mode==="black") pairs=[[0,0],[4,0]];
   if(mode==="solid") pairs=[[Number($("passA").value),Number($("passB").value)]];
-  const palette=pairs ? pairs.map(([a,b,color])=>color || approx(a,b)) : p.colors;
+  const palette=pairs ? pairs.map(([a,b,color])=>color || approx(a,b,calibration)) : p.colors;
   const orientation = screenAngle;
   const view = orientation % 180 === 0 ? {w:p.w, h:p.h} : {w:p.h, h:p.w};
-  return {e6,mode,diagnostic,pairs,palette,orientation,view};
+  return {e6,mode,diagnostic,pairs,palette,orientation,view,calibration};
 }
 function setButtons() {
   const busy=Boolean(sending) || portBusy;
@@ -139,6 +184,13 @@ function sync(p,s) {
   if(!p.id) $("sizePreset").value=p.w+"x"+p.h;
   $("addColor").disabled=customPalette.length>=7;$("removeColor").disabled=customPalette.length<=2;
   $("mode").hidden=$("modeLabel").hidden=!s.e6;
+  $("panelCalibration").hidden=s.mode!=="measured";
+  if (s.mode==="measured") {
+    const panel=panelSettings.get(p.id);
+    $("toneMap").checked=Boolean(panel.toneMap);
+    $("clearCalibration").disabled=!panel.calibration && !panel.toneMap;
+    $("calSource").textContent=panel.calibration ? "使用此屏型在本浏览器导入的标定。" : "使用内置共享参考。可导出模板，填入本屏实测数据后导入。";
+  }
   $("pairInputs").hidden=s.mode!=="solid";
   $("reverseLabel").hidden=!s.pairs;
   $("resolution").textContent=s.view.w+" × "+s.view.h;
@@ -152,7 +204,12 @@ function sync(p,s) {
   if(note.textContent!==description) note.textContent=description;
   note.hidden=s.diagnostic;
   $("diffusion").hidden=s.diagnostic || !$("diffusionMethods").contains(selectedMethod);
-  $("ordered").hidden=s.diagnostic || !$("orderedMethods").contains(selectedMethod);
+  const spatial=$("spatialMethods").contains(selectedMethod);
+  $("ordered").hidden=s.diagnostic || (!spatial && !$("orderedMethods").contains(selectedMethod));
+  $("mixControls").hidden=s.diagnostic || !spatial;
+  $("pattern").parentElement.hidden=selectedMethod.value==="blue-noise-v0.0.3";
+  $("cellLabel").textContent=selectedMethod.value==="blue-noise-v0.0.3" ? "配比网格边长" : "周期";
+  $("serpentine").parentElement.hidden=selectedMethod.value==="riemersma-v0.0.3";
   $("lumaOptions").hidden=s.diagnostic || s.mode==="measured" || $("method").value!=="luma";
   $("filename").textContent=filename;
   $("sourceInfo").textContent=image.width+" × "+image.height+" px";
@@ -183,7 +240,7 @@ function complete(p,s,idx,rgba) {
   const reverse=Boolean(s.pairs && $("reverse").checked);
   const frame=EINK.encode(p,idx,s.pairs,reverse,s.orientation);
   if (!rgba || reverse) {
-    const rgb=s.palette.map((color,i)=>hexRgb(reverse ? approx(s.pairs[i][1],s.pairs[i][0]) : color));
+    const rgb=s.palette.map((color,i)=>hexRgb(reverse ? approx(s.pairs[i][1],s.pairs[i][0],s.mode==="measured" || s.diagnostic ? s.calibration : E6Measurement) : color));
     rgba=new Uint8ClampedArray(idx.length*4);
     idx.forEach((v,i)=>{const c=rgb[v];rgba[4*i]=c[0];rgba[4*i+1]=c[1];rgba[4*i+2]=c[2];rgba[4*i+3]=255;});
   }
@@ -222,7 +279,11 @@ function schedule() {
         strength:Number($("strength").value),serpentine:$("serpentine").checked,invert:$("invert").checked,
         chroma:Number($("chroma").value)/100,tolerance:Number($("tolerance").value)/100};
       for(const [id] of sliderDefs) options[id]=Number($(id).value);
-      if(s.mode==="measured") options.calibration=E6Measurement;
+      options.mixLimit=Number($("mixLimit").value);
+      if(s.mode==="measured") {
+        options.calibration=s.calibration;
+        options.toneMap=Boolean(panelSettings.get(p.id).toneMap);
+      }
       if(s.mode==="soft") options.softPairs=EINK.extended;
       const pixels=inputCtx.getImageData(0,0,w,h).data;
       worker=new Worker(workerURL);
@@ -272,8 +333,11 @@ $("screenOrientation").onchange = event => {
   for (let angle = 0; angle < delta; angle += 90) [panX, panY] = [-panY, panX];
   schedule();
 };
-for (const id of ["profile","mode","passA","passB","reverse","method","serpentine","pattern","cell","rotation","fit","invert","scan","packing","flipX","flipY","negative"]) {
-  $(id).addEventListener("change",()=>{if(id==="profile") panX=panY=0;schedule();});
+for (const id of ["profile","mode","passA","passB","reverse","method","serpentine","pattern","cell","mixLimit","rotation","fit","invert","scan","packing","flipX","flipY","negative"]) {
+  $(id).addEventListener("change",()=>{
+    if(id==="profile") { panX=panY=0; calibrationRevision++; $("calMessage").textContent=""; }
+    schedule();
+  });
 }
 for(const id of ["width","height","strength","tolerance","chroma"]) {
   $(id).addEventListener("input",()=>{if($(id+"Value")) $(id+"Value").value=$(id).value+"%";schedule();});

@@ -27,3 +27,22 @@ const E6Measurement = {
     [5,5,"#0050dc",[0.04572697,0.03658369,0.18983966]]
   ]
 };
+
+function readPanelCalibration(record, profileId) {
+  if (record?.version!==1 || record.profileId!==profileId) throw Error("标定文件的版本或目标屏型不匹配。");
+  const triplet=a=>Array.isArray(a) && a.length===3 && a.every(v=>Number.isFinite(v) && v>=0 && v<=2);
+  const matrix=record.matrix;
+  if (!Array.isArray(matrix) || matrix.length!==3 || !matrix.every(r=>triplet(r) && r.reduce((a,b)=>a+b)>0))
+    throw Error("需要有效的 3 × 3 线性 RGB 到 XYZ 矩阵。");
+  if (!Array.isArray(record.states) || record.states.length!==E6Measurement.states.length)
+    throw Error("双帧驱动状态数量与模板不一致。");
+  const states=E6Measurement.states.map(([a,b])=>{
+    const s=record.states.find(v=>Array.isArray(v) && v[0]===a && v[1]===b);
+    if (!s || typeof s[2]!=="string" || !/^#[0-9a-f]{6}$/i.test(s[2]) || !triplet(s[3])) throw Error("缺少驱动状态或其 RGB、XYZ 数值无效。");
+    return [a,b,s[2],s[3]];
+  });
+  const black=states.find(s=>s[0]===0 && s[1]===0)[3][1], white=states.find(s=>s[0]===1 && s[1]===1)[3][1];
+  if (black>=white || white>1.001*matrix[1].reduce((a,b)=>a+b))
+    throw Error("黑点 Y 必须低于白点，且白点 Y 不能高于矩阵参考白。");
+  return {version:1,profileId,matrix,states};
+}

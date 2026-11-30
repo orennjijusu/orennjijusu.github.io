@@ -113,6 +113,13 @@
 </label>
 <div class="spec"><div><small>画幅分辨率</small><strong id="resolution"></strong></div><div><small>帧大小</small><strong id="byteSize"></strong></div></div>
 <label id="modeLabel" for="mode">E6 双帧模式</label><select id="mode"><option value="base">标准六色</option><option value="extended">视觉扩展色</option><option value="measured">实测混合色</option><option value="chart">6 × 6 双帧色卡</option><option value="black">深黑对照</option><option value="solid">固定双帧测试</option></select>
+<details id="panelCalibration" hidden><summary>本屏标定与明暗映射（V0.0.3,未验证）</summary>
+  <p id="calSource" class="method-note"></p>
+  <label class="check"><input type="checkbox" id="toneMap">按标定黑白点映射照片亮度</label>
+  <div class="image-actions"><button id="exportCalibration" type="button">导出标定模板</button><button id="importCalibration" type="button">导入本屏标定</button><button id="clearCalibration" type="button">恢复共享参考</button></div>
+  <input type="file" id="calFile" accept=".json,application/json" hidden>
+  <p id="calMessage" role="status" class="method-note"></p>
+</details>
 <div class="grid-fields" id="pairInputs" hidden><label>第一遍<select id="passA"></select></label><label>第二遍<select id="passB"></select></label></div><label class="check" id="reverseLabel"><input type="checkbox" id="reverse"> 交换两遍帧序</label>
 <div class="label-row"><label>输出色板</label><span id="paletteCount"></span></div><div id="palette" class="palette"></div>
 <div id="customColors" hidden><button id="addColor">加色</button> <button id="removeColor">减色</button> <button id="extract">从原图提取</button></div>
@@ -129,18 +136,27 @@
     <option value="burkes" data-note="在当前行和下一行的 7 个像素间扩散误差。">Burkes（未验证）</option>
     <option value="sierra" data-note="在三行内按 Sierra 权重分配误差。">Sierra 三行（未验证）</option>
     <option value="sierraLite" data-note="将误差分给右侧和下一行的 3 个像素，蛇形扫描时左右翻转。">Sierra Lite（未验证）</option>
+    <option value="sierra2-v0.0.3" data-note="V0.0.3 新增 Sierra 双行核，将误差分给当前行和下一行的七个位置。">Sierra 双行（V0.0.3,未验证）</option>
+    <option value="shiau-fan-v0.0.3" data-note="V0.0.3 将一半误差传给相邻像素，其余按递减权重分给下一行四个位置。">Shiau–Fan（V0.0.3,未验证）</option>
+    <option value="riemersma-v0.0.3" data-note="V0.0.3 沿 Hilbert 曲线扫描，使用最近 16 个像素的衰减误差选色。适合与逐行扩散比较渐变的方向纹理。">Riemersma · Hilbert 曲线（V0.0.3,未验证）</option>
+    <option value="protected-v0.0.3" data-note="V0.0.3 新增图文保护。高反差边界内的平坦连通区域直接选一种墨色，不收发扩散误差，其余像素沿用 Jarvis V0.0.2。">图文保护 · Jarvis（V0.0.3,未验证）</option>
   </optgroup>
   <optgroup id="orderedMethods" label="有序纹理">
     <option value="ordered" data-note="原版。按固定纹理阈值在两种候选颜色间切换，可作混色比例的对照基准。">有序抖动</option>
     <option value="ordered-v0.0.1" data-note="V0.0.1 比较色板中的两色组合，先求连续混色比例，再按纹理阈值落点。可对比中性灰的选色。">有序抖动（优化V0.0.1,未验证）</option>
     <option value="ordered-v0.0.2" data-note="V0.0.2 按一个完整纹理周期实际能排出的点数选择两色和比例。同一阈值的点分批填充。切到棋盘纹理，可对比灰阶中间色。">有序抖动（优化V0.0.2,未验证）</option>
   </optgroup>
+  <optgroup id="spatialMethods" label="V0.0.3 · 空间混色">
+    <option value="multicolor-v0.0.3" data-note="V0.0.3 从最佳两色配比出发，在纹理周期内调配最多三或四种驱动颜色。可重点比较浅橙、肤色和淡紫。">有序抖动 · 多色混合（V0.0.3,未验证）</option>
+    <option value="blue-noise-v0.0.3" data-note="V0.0.3 用固定的 64 × 64 蓝噪声阈值图排列墨点。点阵与蓝噪声选用相同配色上限和周期时，可以单独比较网纹。">蓝噪声 · 多色混合（V0.0.3,未验证）</option>
+  </optgroup>
   <option value="luma" data-note="按亮度生成半色调，并按色彩保留和容忍度控制彩色像素。">亮度半色调</option>
   <option value="nearest" data-note="每个像素直接选取一个驱动颜色，便于与抖动效果比较。">最近色 · 无抖动</option>
 </select>
 <p id="methodNote" class="method-note" aria-live="polite"></p>
 <div id="diffusion"><label class="check"><input type="checkbox" id="serpentine" checked> 蛇形扫描</label><label class="slider">扩散强度 <output id="strengthValue">100%</output><input type="range" id="strength" min="0" max="100" value="100"></label></div>
-<div class="grid-fields" id="ordered" hidden><label>纹理<select id="pattern"><option value="dot">点阵</option><option value="line">斜线</option><option value="maze">迷宫</option><option value="checker">棋盘</option></select></label><label>周期<select id="cell"><option>2</option><option selected>4</option><option>8</option><option>16</option></select></label></div>
+<div class="grid-fields" id="ordered" hidden><label>纹理<select id="pattern"><option value="dot">点阵</option><option value="line">斜线</option><option value="maze">迷宫</option><option value="checker">棋盘</option></select></label><label><span id="cellLabel">周期</span><select id="cell"><option>2</option><option selected>4</option><option>8</option><option>16</option></select></label></div>
+<label id="mixControls" hidden>每种目标色的配色上限<select id="mixLimit"><option value="2">两色对照</option><option value="3" selected>最多三色</option><option value="4">最多四色</option></select></label>
 <div id="lumaOptions" hidden><label class="slider">色彩保留 <output id="chromaValue">50%</output><input type="range" id="chroma" min="0" max="100" value="50"></label><label class="slider">色差容忍度 <output id="toleranceValue">50%</output><input type="range" id="tolerance" min="0" max="100" value="50"></label></div></div>
 <div class="section export"><label for="format">导出文件</label><div class="export-row"><select id="format"><option value="bin">BIN · 屏幕帧数据</option><option value="h">C · 数组头文件</option><option value="png">PNG · 效果图</option></select><button id="download" class="dark" disabled>导出</button></div>
 <button id="send" class="send" disabled>发送到设备</button>

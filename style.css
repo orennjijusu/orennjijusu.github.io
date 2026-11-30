@@ -142,6 +142,9 @@ summary{font-size:13px;font-weight:650;cursor:pointer}
 details[open]>summary{margin-bottom:12px}
 .section{padding:16px 19px;border-bottom:1px solid var(--line)}.section:last-child{border-bottom:none}
 .method-note{margin:8px 0;color:var(--muted);font-size:12px;line-height:1.65}
+#panelCalibration,#mixControls{margin-top:10px}
+#panelCalibration summary{font-size:13px;cursor:pointer}
+#panelCalibration button{font-size:12px;padding:5px 8px}
 label,.spec small{display:block;color:#455368;font-size:12px;font-weight:600}
 select,input[type=number]{width:100%;padding:8px 10px;font-size:13px;min-width:0;margin-top:5px}
 select{cursor:pointer}.spec{display:grid;grid-template-columns:1fr 1fr;background:#f3f5f8;border-radius:6px;padding:9px 10px;margin:10px 0 13px}

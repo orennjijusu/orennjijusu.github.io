@@ -30,6 +30,8 @@ function convertImage({pixels, w, h, palette, options}) {
       [-1,2,2], [0,2,3], [1,2,2],
     ] },
     sierraLite: { divisor: 4, taps: [[1,0,2], [-1,1,1], [0,1,1]] },
+    "sierra2-v0.0.3": { divisor: 16, taps: [[1,0,4],[2,0,3],[-2,1,1],[-1,1,2],[0,1,3],[1,1,2],[2,1,1]] },
+    "shiau-fan-v0.0.3": { divisor: 16, taps: [[1,0,8],[-3,1,1],[-2,1,1],[-1,1,2],[0,1,4]] },
   };
   const kernel = kernels[method];
   const diffusionScale = kernel ? strength / 100 / kernel.divisor : 0;
@@ -102,6 +104,7 @@ function convertImage({pixels, w, h, palette, options}) {
     work[3*i+2]=clip(gray+(b-gray)*vib);
     if (softInk.size) work.set(softClip(work[3*i],work[3*i+1],work[3*i+2]),3*i);
   }
+  if (options.toneMap && options.calibration) mapPanelLightness(work, options.calibration);
   function bayer(x,y,size) {
     let value=0;
     for (let bit=1;bit<size;bit*=2) {
@@ -162,7 +165,7 @@ function convertImage({pixels, w, h, palette, options}) {
   if (method === "jarvis-v0.0.1" || method === "ordered-v0.0.1") {
     return convertDitherV001(work, w, h, rgb, options, kernels.jarvis, threshold);
   }
-  if (method === "jarvis-v0.0.2" || method === "ordered-v0.0.2") {
+  if (["jarvis-v0.0.2","ordered-v0.0.2","multicolor-v0.0.3","blue-noise-v0.0.3","riemersma-v0.0.3","protected-v0.0.3"].includes(method)) {
     return convertDitherV002(work, w, h, rgb, options, kernels.jarvis, threshold, bayer);
   }
 
@@ -390,9 +393,13 @@ function convertDitherV002(source, w, h, rgb, options, jarvis, threshold, bayer)
     : rgb.map(c => sourceColor(...c, []));
   const idx = new Uint8Array(w*h), rgba = new Uint8ClampedArray(w*h*4);
   const target = [0,0,0];
-  if (ordered) {
+  const multi = options.method === "multicolor-v0.0.3" || options.method === "blue-noise-v0.0.3";
+  const blue = options.method === "blue-noise-v0.0.3";
+  if (options.method === "riemersma-v0.0.3") {
+    riemersmaDither(source, w, h, inks, sourceColor, idx, strength);
+  } else if (ordered || multi) {
     // Checker and maze reverse in alternating cells. Rank ties inside the full repeat.
-    const side = (pattern === "checker" || pattern === "maze") ? 2*cell : cell;
+    const side = !blue && (pattern === "checker" || pattern === "maze") ? 2*cell : cell;
     const count = side*side;
     const sites = Array.from({length:count}, (_, i) => {
       const x = i%side, y = Math.floor(i/side);
@@ -401,6 +408,8 @@ function convertDitherV002(source, w, h, rgb, options, jarvis, threshold, bayer)
     sites.sort((a,b) => a.band-b.band || a.tie-b.tie);
     const ranks = new Uint16Array(count);
     sites.forEach((site, rank) => { ranks[site.i] = rank; });
+    const blueRanks = blue ? blueNoiseRanks(64) : null;
+    const planMix = multi ? spatialMixPlanner(inks, count, options.mixLimit ?? 3) : null;
     const pairs = [];
     for (let a = 0; a < inks.length; a++) for (let b = a+1; b < inks.length; b++) {
       const start = inks[a], end = inks[b];
@@ -432,14 +441,20 @@ function convertDitherV002(source, w, h, rgb, options, jarvis, threshold, bayer)
       let mix = cache.get(key);
       if (!mix) {
         sourceColor(r,g,b,target);
-        mix = chooseMixture();
+        mix = multi ? planMix(target) : chooseMixture();
         if (cache.size < 8192) cache.set(key, mix);
       }
-      idx[i] = ranks[(y%side)*side + x%side] < mix.dots ? mix.b : mix.a;
+      const rank = blue ? Math.floor(blueRanks[(y%64)*64+x%64]*count/4096) : ranks[(y%side)*side + x%side];
+      if (multi) {
+        let stop = 0;
+        while (rank >= mix[stop+1]) stop += 2;
+        idx[i] = mix[stop];
+      } else idx[i] = rank < mix.dots ? mix.b : mix.a;
     }
   } else {
     const lo = [0,1,2].map(k => Math.min(...inks.map(c => c[k])));
     const hi = [0,1,2].map(k => Math.max(...inks.map(c => c[k])));
+    const protectedSeed = options.method === "protected-v0.0.3" ? graphicRegions(source,w,h) : null;
     const row = 3*w, errors = new Float32Array(3*row);
     const diffusion = strength / (100*jarvis.divisor);
     for (let y = 0; y < h; y++) {
@@ -447,7 +462,9 @@ function convertDitherV002(source, w, h, rgb, options, jarvis, threshold, bayer)
       for (let col = 0; col < w; col++) {
         const x = dir === 1 ? col : w-1-col;
         const i = y*w+x, j = 3*i, slot = (y%3)*row + 3*x;
-        sourceColor(Math.round(source[j]), Math.round(source[j+1]), Math.round(source[j+2]), target);
+        const seed = protectedSeed?.[i] || 0;
+        const sample = seed ? 3*(seed-1) : j;
+        sourceColor(Math.round(source[sample]), Math.round(source[sample+1]), Math.round(source[sample+2]), target);
         for (let k = 0; k < 3; k++) {
           target[k] = Math.max(lo[k], Math.min(hi[k], target[k] + errors[slot+k]));
           errors[slot+k] = 0;
@@ -459,10 +476,10 @@ function convertDitherV002(source, w, h, rgb, options, jarvis, threshold, bayer)
           if (error < bestError) { best = n; bestError = error; }
         }
         idx[i] = best;
-        if (!diffusion) continue;
+        if (!diffusion || seed) continue;
         for (const [dx,dy,weight] of jarvis.taps) {
           const nx = x+dir*dx, ny = y+dy;
-          if (nx < 0 || nx >= w || ny >= h) continue;
+          if (nx < 0 || nx >= w || ny >= h || protectedSeed?.[ny*w+nx]) continue;
           const neighbor = 3*(ny*w+nx);
           const edge = Math.abs(source[j]-source[neighbor]) + Math.abs(source[j+1]-source[neighbor+1]) + Math.abs(source[j+2]-source[neighbor+2]);
           const share = diffusion*weight / (1+(edge/64)**2);
@@ -477,5 +494,188 @@ function convertDitherV002(source, w, h, rgb, options, jarvis, threshold, bayer)
     rgba[4*i] = ink[0]; rgba[4*i+1] = ink[1]; rgba[4*i+2] = ink[2]; rgba[4*i+3] = 255;
   }
   return {idx,rgba};
+}
+// Start with the closest realizable pair, then exchange integer dots between inks.
+// Every accepted exchange reduces squared error in the same linear working space.
+function spatialMixPlanner(inks, count, limit) {
+  limit = Math.min(inks.length, Math.max(2, Math.min(4, limit)));
+  const directions = inks.map(a => inks.map(b => {
+    const x=b[0]-a[0], y=b[1]-a[1], z=b[2]-a[2];
+    return {x,y,z,norm:x*x+y*y+z*z};
+  }));
+  return target => {
+    let first=0, second=0, dots=0, best=Infinity, variance=Infinity;
+    for (let a=0;a<inks.length;a++) for (let b=a+1;b<inks.length;b++) {
+      const d=directions[a][b];
+      if (!d.norm) continue;
+      const x=target[0]-inks[a][0], y=target[1]-inks[a][1], z=target[2]-inks[a][2];
+      const n=Math.min(count,Math.max(0,Math.round(count*(x*d.x+y*d.y+z*d.z)/d.norm)));
+      const t=n/count;
+      const error=(x-t*d.x)**2+(y-t*d.y)**2+(z-t*d.z)**2;
+      const spread=t*(1-t)*d.norm;
+      if (error<best || (error===best && spread<variance)) {
+        first=a; second=b; dots=n; best=error; variance=spread;
+      }
+    }
+    const qty=new Uint16Array(inks.length);
+    qty[first]=count-dots; qty[second]+=dots;
+    let used=first!==second && dots>0 && dots<count ? 2 : 1;
+    const residual=target.map((v,k)=>count*v-qty[first]*inks[first][k]-(second===first ? 0 : qty[second]*inks[second][k]));
+    for (let iteration=0;iteration<12 && limit>2;iteration++) {
+      let gain=1e-12, from=0, to=0, move=0;
+      for (let a=0;a<inks.length;a++) {
+        if (!qty[a]) continue;
+        for (let b=0;b<inks.length;b++) {
+          const d=directions[a][b];
+          if (!d.norm) continue;
+          const dot=residual[0]*d.x+residual[1]*d.y+residual[2]*d.z;
+          const n=used===limit && !qty[b] ? qty[a] : Math.min(qty[a],Math.max(0,Math.round(dot/d.norm)));
+          const improvement=n*(2*dot-n*d.norm);
+          if (improvement>gain) { gain=improvement; from=a; to=b; move=n; }
+        }
+      }
+      if (!move) break;
+      if (!qty[to]) used++;
+      qty[to]+=move; qty[from]-=move;
+      if (!qty[from]) used--;
+      const d=directions[from][to];
+      residual[0]-=move*d.x; residual[1]-=move*d.y; residual[2]-=move*d.z;
+    }
+    const stops=[];
+    let sum=0;
+    for (let n=0;n<qty.length;n++) if (qty[n]) { sum+=qty[n]; stops.push(n,sum); }
+    return stops;
+  };
+}
+
+// Void-and-cluster threshold ranks. Gaussian density wraps across all four tile edges.
+function blueNoiseRanks(side) {
+  const size=side*side, occupied=new Uint8Array(size), density=new Float64Array(size);
+  const offsets=[];
+  for (let y=-5;y<=5;y++) for (let x=-5;x<=5;x++) offsets.push([x,y,Math.exp(-(x*x+y*y)/4.5)]);
+  function change(i, value) {
+    const delta=value-occupied[i], x=i%side, y=Math.floor(i/side);
+    occupied[i]=value;
+    for (const [dx,dy,weight] of offsets) density[((y+dy+side)%side)*side+(x+dx+side)%side]+=delta*weight;
+  }
+  function extremum(full) {
+    let best=full ? -Infinity : Infinity, index=-1;
+    for (let i=0;i<size;i++) if (occupied[i]===full && (full ? density[i]>best : density[i]<best)) {
+      index=i; best=density[i];
+    }
+    return index;
+  }
+  let seed=723415;
+  const seeds=Math.floor(size/10);
+  for (let n=0;n<seeds;) {
+    seed^=seed<<13; seed^=seed>>>17; seed^=seed<<5;
+    const i=(seed>>>0)%size;
+    if (!occupied[i]) {change(i,1);n++;}
+  }
+  for (let n=0;n<size;n++) {
+    const cluster=extremum(1); change(cluster,0);
+    const hole=extremum(0); change(hole,1);
+    if (hole===cluster) break;
+  }
+  const initial=occupied.slice(), initialDensity=density.slice(), ranks=new Uint16Array(size);
+  for (let rank=seeds-1;rank>=0;rank--) {
+    const i=extremum(1); ranks[i]=rank; change(i,0);
+  }
+  occupied.set(initial); density.set(initialDensity);
+  for (let rank=seeds;rank<size/2;rank++) {
+    const i=extremum(0); ranks[i]=rank; change(i,1);
+  }
+  const half=occupied.slice();
+  occupied.fill(0); density.fill(0);
+  for (let i=0;i<size;i++) if (!half[i]) change(i,1);
+  for (let rank=size/2;rank<size;rank++) {
+    const i=extremum(1); ranks[i]=rank; change(i,0);
+  }
+  return ranks;
+}
+
+function riemersmaDither(source,w,h,inks,sourceColor,idx,strength) {
+  let side=1;
+  while (side<Math.max(w,h)) side*=2;
+  const history=new Float64Array(16*3), weights=Array.from({length:16},(_,i)=>16**(-i/15)*strength/100);
+  const color=[0,0,0], adjusted=[0,0,0];
+  let cursor=0, lastX=-2, lastY=-2;
+  for (let step=0;step<side*side;step++) {
+    let x=0,y=0, t=step;
+    for (let span=1;span<side;span*=2) {
+      const rx=(t>>1)&1, ry=(t^rx)&1;
+      if (!ry) {
+        if (rx) { x=span-1-x; y=span-1-y; }
+        const swap=x; x=y; y=swap;
+      }
+      x+=span*rx; y+=span*ry; t>>=2;
+    }
+    if (x>=w || y>=h) continue;
+    if (Math.abs(lastX-x)+Math.abs(lastY-y)!==1) history.fill(0);
+    lastX=x; lastY=y;
+    const i=y*w+x, j=3*i;
+    sourceColor(Math.round(source[j]),Math.round(source[j+1]),Math.round(source[j+2]),color);
+    for (let k=0;k<3;k++) {
+      let error=0;
+      for (let n=0;n<16;n++) error+=history[3*((cursor+15-n)&15)+k]*weights[n];
+      adjusted[k]=color[k]+error;
+    }
+    let best=0, distance=Infinity;
+    for (let n=0;n<inks.length;n++) {
+      const c=inks[n], d=(adjusted[0]-c[0])**2+(adjusted[1]-c[1])**2+(adjusted[2]-c[2])**2;
+      if (d<distance) { best=n; distance=d; }
+    }
+    idx[i]=best;
+    for (let k=0;k<3;k++) history[3*cursor+k]=color[k]-inks[best][k];
+    cursor=(cursor+1)&15;
+  }
+}
+
+// Four-connected flat components with predominantly high-contrast boundaries.
+function graphicRegions(source,w,h) {
+  const size=w*h, visited=new Uint8Array(size), mask=new Int32Array(size), queue=new Int32Array(size);
+  function difference(a,b) {
+    return Math.max(Math.abs(source[a]-source[b]),Math.abs(source[a+1]-source[b+1]),Math.abs(source[a+2]-source[b+2]));
+  }
+  for (let seed=0;seed<size;seed++) {
+    if (visited[seed]) continue;
+    let tail=1, boundary=0, sharp=0;
+    queue[0]=seed; visited[seed]=1;
+    function inspect(next,current) {
+      if (difference(3*seed,3*next)<=3) {
+        if (!visited[next]) {visited[next]=1;queue[tail++]=next;}
+      } else {boundary++; if (difference(3*current,3*next)>=40) sharp++;}
+    }
+    for (let head=0;head<tail;head++) {
+      const i=queue[head], x=i%w;
+      if (x>0) inspect(i-1,i);
+      if (x+1<w) inspect(i+1,i);
+      if (i>=w) inspect(i-w,i);
+      if (i+w<size) inspect(i+w,i);
+    }
+    if (tail>=4 && boundary>=4 && sharp>=.6*boundary) {
+      for (let n=0;n<tail;n++) mask[queue[n]]=seed+1;
+    }
+  }
+  return mask;
+}
+
+function mapPanelLightness(source, calibration) {
+  const row=calibration.matrix[1], reference=row[0]+row[1]+row[2];
+  const lstar=y=>y>216/24389 ? 116*Math.cbrt(y)-16 : (24389/27)*y;
+  const inverse=l=>l>8 ? ((l+16)/116)**3 : l*27/24389;
+  const end=id=>lstar(calibration.states.find(s=>s[0]===id && s[1]===id)[3][1]/reference);
+  const black=end(0), white=end(1);
+  const linear=v=>v<=.04045 ? v/12.92 : ((v+.055)/1.055)**2.4;
+  const srgb=v=>255*(v<=.0031308 ? 12.92*v : 1.055*v**(1/2.4)-.055);
+  const c=[0,0,0];
+  for (let i=0;i<source.length;i+=3) {
+    for (let k=0;k<3;k++) c[k]=linear(source[i+k]/255);
+    const y=(row[0]*c[0]+row[1]*c[1]+row[2]*c[2])/reference;
+    const target=Math.max(0,Math.min(1,inverse(black+(white-black)*lstar(y)/100)));
+    const lift=target>y;
+    const scale=lift ? (1-target)/Math.max(1e-12,1-y) : target/Math.max(1e-12,y);
+    for (let k=0;k<3;k++) source[i+k]=srgb(lift ? 1-scale*(1-c[k]) : c[k]*scale);
+  }
 }
 if (typeof module !== "undefined") module.exports = convertImage;
