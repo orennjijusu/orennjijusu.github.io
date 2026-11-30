@@ -1,0 +1,322 @@
+"use strict";
+
+const $=id=>document.getElementById(id);
+const source=$("source"), output=$("output");
+const inputCtx=source.getContext("2d",{willReadFrequently:true});
+const outputCtx=output.getContext("2d");
+const sliderDefs=[
+  ["zoom","画幅缩放",25,300,100],["brightness","亮度",25,200,100],
+  ["contrast","对比度",25,200,100],["shadow","暗部曲线",25,200,100],
+  ["saturation","饱和度",0,200,100],["vibrance","自然饱和度",0,200,100],
+];
+for(const [id,name,min,max,value] of sliderDefs) {
+  const label=document.createElement("label");
+  label.className="slider";
+  label.textContent=name;
+  const readout=document.createElement("output");
+  readout.id=id+"Value";readout.value=value+"%";
+  const input=document.createElement("input");
+  Object.assign(input,{id,type:"range",min,max,value});
+  label.append(readout,input);$("sliders").append(label);
+}
+for(const p of EINK.profiles) $("profile").add(new Option(p.name,String(p.id)));
+$("profile").add(new Option("自定义尺寸与色板","0"));
+$("profile").value="5";
+$("mode").add(new Option("柔和色域映射","soft"),$("mode").options[2]);
+const commonSizes=["128x80","152x152","168x168","200x200","250x122","264x176","296x128","296x152","296x160","296x168","360x240","400x168","400x300","480x280","512x368","528x792","552x768","600x448","640x400","800x480","800x600","880x528","960x680","1304x984","1872x1404"];
+for (const size of commonSizes) $("sizePreset").add(new Option(size.replace("x"," × "),size));
+const inkNames=["黑","白","黄","红","绿","蓝"];
+for(const id of ["passA","passB"]) inkNames.forEach((name,i)=>$(id).add(new Option(i+" · "+name,i)));
+$("passB").value="1";
+
+let image=landscapeSample(), filename="Alpine Lake · 示例图";
+let customPalette=["#000000","#ffffff","#dc0000"];
+let panX=0,panY=0, revision=0, timer=0, worker=null, result=null;
+let port=null, sending=null, portBusy=false, importing=0;
+const workerSource="const convertImage="+convertImage.toString()+
+";onmessage=e=>{try{const r=convertImage(e.data);postMessage(r,[r.idx.buffer,r.rgba.buffer])}catch(e){postMessage({error:e.message})}}";
+const workerURL=URL.createObjectURL(new Blob([workerSource],{type:"text/javascript"}));
+const serialAvailable=Boolean(navigator.serial && window.isSecureContext);
+if (!serialAvailable) $("serialState").textContent="图片可正常导出。串口发送需在支持 Web Serial 的桌面浏览器中以 HTTPS 或本机地址打开。";
+
+function profile() {
+  const id=Number($("profile").value);
+  if (id) return EINK.profiles.find(p=>p.id===id);
+  const w=$("width").valueAsNumber,h=$("height").valueAsNumber;
+  if (![w,h].every(v=>Number.isInteger(v)&&v>=16&&v<=2000)) throw Error("自定义宽高须为 16–2000 的整数");
+  const p={id,w,h,colors:customPalette,scan:$("scan").value,packing:$("packing").value,
+    flipX:$("flipX").checked,flipY:$("flipY").checked,negative:$("negative").checked};
+  p.bytes=EINK.customLayout(p).bytes;
+  return p;
+}
+function hexRgb(color) { return [1,3,5].map(i=>parseInt(color.slice(i,i+2),16)); }
+function toHex(rgb) { return "#"+rgb.map(n=>Math.round(n).toString(16).padStart(2,"0")).join(""); }
+function approx(a,b) {
+  const state=[...E6Measurement.states,...EINK.extended].find(p=>p[0]===a && p[1]===b);
+  if (state) return state[2];
+  const ink=EINK.profiles[4].colors;
+  const first=hexRgb(ink[a]),second=hexRgb(ink[b]);
+  return toHex(first.map((n,k)=>(n+second[k])/2));
+}
+function settings(p) {
+  const e6=p.id===4 || p.id===5;
+  const mode=e6 ? $("mode").value : "base";
+  const diagnostic=["chart","black","solid"].includes(mode);
+  let pairs=null;
+  if(mode==="extended" || mode==="soft") pairs=EINK.extended;
+  if(mode==="measured") pairs=E6Measurement.states;
+  if(mode==="chart") pairs=Array.from({length:36},(_,i)=>[Math.floor(i/6),i%6]);
+  if(mode==="black") pairs=[[0,0],[4,0]];
+  if(mode==="solid") pairs=[[Number($("passA").value),Number($("passB").value)]];
+  const palette=pairs ? pairs.map(([a,b,color])=>color || approx(a,b)) : p.colors;
+  return {e6,mode,diagnostic,pairs,palette};
+}
+function setButtons() {
+  const busy=Boolean(sending) || portBusy;
+  $("connect").disabled=busy || !serialAvailable;
+  $("send").disabled=busy || !result?.p.id || !serialAvailable;
+  $("send").textContent=port ? "发送到设备" : "连接并发送";
+  $("connect").classList.toggle("connected",Boolean(port));
+  $("portLabel").textContent=port ? "断开设备" : "连接设备";
+  $("download").disabled=!result;
+  $("cancel").hidden=!sending;
+}
+function showPalette(colors,custom) {
+  const signature=(custom?"custom:":"preset:")+colors.join(",");
+  if($("palette").dataset.signature===signature) return;
+  $("palette").dataset.signature=signature;
+  $("palette").replaceChildren();
+  colors.forEach((hex,i)=>{
+    let el;
+    if(custom) {
+      el=document.createElement("input"); el.type="color"; el.value=hex;
+      el.setAttribute("aria-label","色板索引 "+i);
+      el.onchange=()=>{customPalette[i]=el.value; schedule();};
+    } else {
+      el=document.createElement("canvas"); el.width=24; el.height=24; el.className="swatch";
+      const ctx=el.getContext("2d"); ctx.fillStyle=hex; ctx.fillRect(0,0,24,24);
+    }
+    el.title=i+" · "+hex; $("palette").append(el);
+  });
+}
+function sync(p,s) {
+  if(!p.id) $("sizePreset").value=p.w+"x"+p.h;
+  $("addColor").disabled=customPalette.length>=7;$("removeColor").disabled=customPalette.length<=2;
+  $("mode").hidden=$("modeLabel").hidden=!s.e6;
+  $("pairInputs").hidden=s.mode!=="solid";
+  $("reverseLabel").hidden=!s.pairs;
+  $("resolution").textContent=p.w+" × "+p.h;
+  $("byteSize").textContent=p.bytes.toLocaleString()+" B";
+  $("paletteCount").textContent=s.palette.length+(s.pairs ? " 个驱动状态" : " 色");
+  showPalette(s.palette,!p.id);
+  $("method").disabled=s.diagnostic;
+  const diffusion=$("diffusionMethods").contains($("method").selectedOptions[0]);
+  $("diffusion").hidden=s.diagnostic || !diffusion;
+  $("ordered").hidden=s.diagnostic || $("method").value!=="ordered";
+  $("lumaOptions").hidden=s.diagnostic || s.mode==="measured" || $("method").value!=="luma";
+  $("filename").textContent=filename;
+  $("sourceInfo").textContent=image.width+" × "+image.height+" px";
+}
+function compose(p) {
+  source.width=p.w;source.height=p.h;
+  inputCtx.fillStyle="#ffffff"; inputCtx.fillRect(0,0,p.w,p.h);
+  const angle=Number($("rotation").value), swap=angle%180!==0;
+  const iw=swap ? image.height : image.width, ih=swap ? image.width : image.height;
+  const fit=$("fit").value, zoom=Number($("zoom").value)/100;
+  const factor=(fit==="cover" ? Math.max : Math.min)(p.w/iw,p.h/ih);
+  const sx=fit==="stretch" ? p.w/iw : factor, sy=fit==="stretch" ? p.h/ih : factor;
+  inputCtx.save();inputCtx.translate(p.w*(.5+panX),p.h*(.5+panY));
+  inputCtx.scale(sx*zoom,sy*zoom);inputCtx.rotate(angle*Math.PI/180);
+  inputCtx.imageSmoothingQuality="high";
+  inputCtx.drawImage(image,-image.width/2,-image.height/2);
+  inputCtx.restore();
+}
+function diagnosticPixels(p,s) {
+  const idx=new Uint8Array(p.w*p.h);
+  for(let y=0; y<p.h; y++) for(let x=0; x<p.w; x++) {
+    if(s.mode==="chart") idx[y*p.w+x]=Math.floor(y*6/p.h)*6+Math.floor(x*6/p.w);
+    if(s.mode==="black") idx[y*p.w+x]=Number(x>=p.w/2);
+  }
+  return idx;
+}
+function complete(p,s,idx,rgba) {
+  const reverse=Boolean(s.pairs && $("reverse").checked);
+  const frame=EINK.encode(p,idx,s.pairs,reverse);
+  if (!rgba || reverse) {
+    const rgb=s.palette.map((color,i)=>hexRgb(reverse ? approx(s.pairs[i][1],s.pairs[i][0]) : color));
+    rgba=new Uint8ClampedArray(idx.length*4);
+    idx.forEach((v,i)=>{const c=rgb[v];rgba[4*i]=c[0];rgba[4*i+1]=c[1];rgba[4*i+2]=c[2];rgba[4*i+3]=255;});
+  }
+  output.width=p.w;output.height=p.h;outputCtx.putImageData(new ImageData(rgba,p.w,p.h),0,0);
+  result={p,frame};
+  $("status").textContent=s.diagnostic || reverse ? "已就绪 · 双帧颜色为估算" : "已就绪";
+  setButtons();
+}
+function schedule() {
+  const version=++revision;
+  clearTimeout(timer); if(worker) {worker.terminate();worker=null;}
+  result=null;setButtons();
+  const custom=$("profile").value==="0";
+  $("customLayout").hidden=$("customSize").hidden=$("customColors").hidden=!custom;
+  let p,s;
+  try { p=profile(); s=settings(p); sync(p,s);compose(p); }
+  catch(e) {
+    $("byteSize").textContent="—"; $("resolution").textContent="—";
+    $("status").textContent=e.message;
+    return;
+  }
+  $("status").textContent="正在转换…";
+  timer=setTimeout(()=>{
+    try {
+      if(s.diagnostic) {complete(p,s,diagnosticPixels(p,s),null);return;}
+      const options={method:$("method").value,pattern:$("pattern").value,cell:Number($("cell").value),
+        strength:Number($("strength").value),serpentine:$("serpentine").checked,invert:$("invert").checked,
+        chroma:Number($("chroma").value)/100,tolerance:Number($("tolerance").value)/100};
+      for(const [id] of sliderDefs) options[id]=Number($(id).value);
+      if(s.mode==="measured") options.calibration=E6Measurement;
+      if(s.mode==="soft") options.softPairs=EINK.extended;
+      const pixels=inputCtx.getImageData(0,0,p.w,p.h).data;
+      worker=new Worker(workerURL);
+      worker.onmessage=({data})=>{
+        if(version!==revision) return;
+        worker.terminate();worker=null;
+        try {if(data.error) throw Error(data.error);complete(p,s,data.idx,data.rgba);}
+        catch(e) { $("status").textContent=e.message; }
+      };
+      worker.onerror=e=>{if(version===revision){worker.terminate();worker=null;$("status").textContent="转换失败："+e.message;}};
+      worker.postMessage({pixels,w:p.w,h:p.h,palette:s.palette,options},[pixels.buffer]);
+    } catch(e) {$("status").textContent="转换失败："+e.message;}
+  },75);
+}
+function resetControls() {
+  panX=panY=0;$("fit").value="cover";$("rotation").value="0";$("invert").checked=false;
+  for(const [id, , , ,value] of sliderDefs) { $(id).value=value;$(id+"Value").value=value+"%"; }
+}
+$("sizePreset").onchange=()=>{
+  if (!$("sizePreset").value) return;
+  const [w,h]=$("sizePreset").value.split("x");
+  $("width").value=w;$("height").value=h;schedule();
+};
+$("reset").onclick=()=>{resetControls();schedule();};
+for (const id of ["profile","mode","passA","passB","reverse","method","serpentine","pattern","cell","rotation","fit","invert","scan","packing","flipX","flipY","negative"]) {
+  $(id).addEventListener("change",()=>{if(id==="profile") panX=panY=0;schedule();});
+}
+for(const id of ["width","height","strength","tolerance","chroma",...sliderDefs.map(s=>s[0])]) {
+  $(id).addEventListener("input",()=>{if($(id+"Value")) $(id+"Value").value=$(id).value+"%";schedule();});
+}
+document.querySelectorAll("button[data-view]").forEach(button=>button.onclick=()=>{
+  $("stage").dataset.view=button.dataset.view;
+  document.querySelectorAll("button[data-view]").forEach(b=>b.setAttribute("aria-pressed",String(b===button)));
+});
+let drag;
+source.onpointerdown=e=>{source.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,panX,panY,source.getBoundingClientRect()];};
+source.onpointermove=e=>{if(!drag)return;panX=drag[2]+(e.clientX-drag[0])/drag[4].width;panY=drag[3]+(e.clientY-drag[1])/drag[4].height;schedule();};
+source.onlostpointercapture=()=>{drag=null;};
+source.onpointerup=e=>{if(source.hasPointerCapture(e.pointerId)) source.releasePointerCapture(e.pointerId);};
+
+async function loadImage(file) {
+  if(!file) return;
+  const ticket=++importing;
+  const url=URL.createObjectURL(file);
+  try {
+    const next=new Image();next.src=url;await next.decode();
+    if(ticket!==importing) return;
+    if(!next.naturalWidth || !next.naturalHeight) throw Error("图片没有有效尺寸");
+    image=next; filename=file.name; resetControls(); schedule();
+  } catch(e) { if(ticket===importing) $("status").textContent="无法读取图片，请尝试 PNG、JPEG 或 WebP。"; }
+  finally {URL.revokeObjectURL(url);}
+}
+$("import").onclick=()=>$("file").click();
+$("file").onchange=e=>{loadImage(e.target.files[0]);e.target.value="";};
+for(const type of ["dragenter","dragover"]) document.addEventListener(type,e=>{e.preventDefault();$("stage").classList.add("dragging");});
+document.addEventListener("dragleave",e=>{if(!e.relatedTarget) $("stage").classList.remove("dragging");});
+document.addEventListener("drop",e=>{e.preventDefault();$("stage").classList.remove("dragging");loadImage(e.dataTransfer.files[0]);});
+$("addColor").onclick=()=>{if(customPalette.length<7) customPalette.push("#808080");schedule();};
+$("removeColor").onclick=()=>{if(customPalette.length>2) customPalette.pop();schedule();};
+$("extract").onclick=()=>{
+  const mini=document.createElement("canvas");mini.width=80;mini.height=80;
+  const ctx=mini.getContext("2d");ctx.drawImage(source,0,0,80,80);
+  const pixels=ctx.getImageData(0,0,80,80).data;
+  // Deterministic farthest-point initialization followed by Lloyd iterations.
+  const points=[];
+  for(let i=0;i<pixels.length;i+=4) points.push([pixels[i],pixels[i+1],pixels[i+2]]);
+  const distance=(p,q)=>(p[0]-q[0])**2+(p[1]-q[1])**2+(p[2]-q[2])**2;
+  const centers=[points[0]];
+  while(centers.length<customPalette.length) {
+    let far=-1,next;
+    for(const p of points) {
+      const d=Math.min(...centers.map(c=>distance(p,c)));
+      if(d>far){far=d;next=p;}
+    }
+    if(far===0) break;
+    centers.push(next);
+  }
+  for(let n=0;n<6;n++){
+    const sums=centers.map(()=>[0,0,0,0]);
+    for(const p of points) {
+      let best=0;
+      for(let k=1;k<centers.length;k++) if(distance(p,centers[k])<distance(p,centers[best])) best=k;
+      for(let k=0;k<3;k++) sums[best][k]+=p[k];
+      sums[best][3]++;
+    }
+    centers.forEach((_,k)=>{if(sums[k][3]) centers[k]=sums[k].slice(0,3).map(x=>x/sums[k][3]);});
+  }
+  const found=centers.map(toHex);
+  if(found.length===1) found.push(found[0]==="#ffffff" ? "#000000" : "#ffffff");
+  customPalette=found;schedule();
+};
+$("download").onclick=async()=>{
+  if(!result) return;
+  const {p,frame}=result, format=$("format").value;
+  const base=filename.replace(/\.[^.]+$/,"").replace(/[^\w\u3400-\u9fff-]+/g,"_")+"_"+p.w+"x"+p.h;
+  try {
+    let blob;
+    if(format==="png") blob=await new Promise(resolve=>output.toBlob(resolve,"image/png"));
+    else if(format==="h") blob=new Blob([EINK.header(frame,p.w,p.h)],{type:"text/plain"});
+    else blob=new Blob([frame],{type:"application/octet-stream"});
+    if(!blob) throw Error("浏览器未能生成文件");
+    const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download=base+"."+format;
+    document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+  } catch(e) { $("status").textContent="导出失败："+e.message; }
+};
+
+async function choosePort() {
+  const selected=await navigator.serial.requestPort();
+  await selected.open({baudRate:921600,dataBits:8,stopBits:1,parity:"none",flowControl:"none"});
+  port=selected;
+  $("serialState").textContent="串口已连接 · 921600 / 8N1";
+}
+function portError(e) {
+  $("serialState").textContent=e.name==="NotFoundError" ? "已取消选择设备" : e.message;
+}
+$("connect").onclick=async()=>{
+  if(portBusy || sending) return;
+  portBusy=true;setButtons();
+  try {
+    if(port) { await port.close();port=null;$("serialState").textContent="设备已断开"; }
+    else await choosePort();
+  } catch(e) {portError(e);} finally {portBusy=false;setButtons();}
+};
+function log(line) {
+  $("console").hidden=false;
+  $("log").textContent=($("log").textContent+"\n"+line).slice(-6000);
+}
+$("cancel").onclick=()=>sending?.abort();
+$("send").onclick=async()=>{
+  if(sending || !result?.p.id) return;
+  const {p,frame}=result, sleep=$("sleep").checked;
+  sending=new AbortController();setButtons();
+  $("progress").value=0;$("progress").hidden=false;$("log").textContent="";
+  try {
+    if(!port) await choosePort();
+    $("serialState").textContent="正在发送至 "+p.name;
+    await BoardSerial.send(port,p,frame,{signal:sending.signal,sleep,log,
+      progress:(n,total)=>{$("progress").value=n/total;$("serialState").textContent=p.name+" · "+Math.round(100*n/total)+"%";}});
+    $("serialState").textContent="设备已确认接收 "+frame.length.toLocaleString()+" 字节";
+  } catch(e) {portError(e);}
+  finally {sending=null;setButtons();}
+};
+navigator.serial?.addEventListener("disconnect",e=>{
+  if(e.target===port || e.port===port) {port=null;sending?.abort();$("serialState").textContent="设备已拔出";setButtons();}
+});
+schedule();
