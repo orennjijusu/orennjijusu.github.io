@@ -22,6 +22,15 @@ for (const [id, name, min, max, initial] of sliderDefs) {
   const [low, high] = row.querySelectorAll(".adjustment-limits span");
   label.htmlFor = id;
   label.textContent = name;
+  if (id === "zoom") {
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.className = "linkbtn adjustment-reset";
+    reset.textContent = "重置";
+    reset.setAttribute("aria-label", "重置画幅缩放");
+    reset.onclick = () => { setAdjustment(id, initial); schedule(); };
+    label.after(reset);
+  }
   low.textContent = min + "%";
   high.textContent = max + "%";
   Object.assign(range, {id, min, max, value:initial});
@@ -184,6 +193,10 @@ function complete(p,s,idx,rgba) {
   setButtons();
 }
 function schedule() {
+  const zoom = $("zoom").value;
+  $("compositionScale").textContent = zoom + "%";
+  $("resetComposition").disabled = panX === 0 && panY === 0 && zoom === "100" &&
+    $("rotation").value === "0" && $("fit").value === "cover";
   const version=++revision;
   clearTimeout(timer); if(worker) {worker.terminate();worker=null;}
   result=null;setButtons();
@@ -220,9 +233,18 @@ function schedule() {
     } catch(e) {$("status").textContent="转换失败："+e.message;}
   },75);
 }
+function resetComposition() {
+  panX = panY = 0;
+  $("fit").value = "cover";
+  $("rotation").value = "0";
+  setAdjustment("zoom", 100);
+}
 function resetControls() {
-  panX=panY=0;$("fit").value="cover";$("rotation").value="0";$("invert").checked=false;
-  for (const [id, , , ,value] of sliderDefs) setAdjustment(id, value);
+  resetComposition();
+  $("invert").checked = false;
+  for (const [id, , , ,value] of sliderDefs) {
+    if (id !== "zoom") setAdjustment(id, value);
+  }
 }
 $("sizePreset").onchange=()=>{
   if (!$("sizePreset").value) return;
@@ -230,6 +252,12 @@ $("sizePreset").onchange=()=>{
   $("width").value=w;$("height").value=h;schedule();
 };
 $("reset").onclick=()=>{resetControls();schedule();};
+$("resetComposition").onclick = () => {
+  resetComposition();
+  if (gesture) rebaseGesture();
+  schedule();
+};
+$("resetRotation").onclick = () => { $("rotation").value = "0"; schedule(); };
 $("screenOrientation").onchange = event => {
   const next = Number(event.target.value);
   const delta = (next - screenAngle + 360) % 360;
@@ -262,58 +290,77 @@ function updateView(x, y, zoom) {
 }
 $("resetView").onclick = () => updateView(0, 0, 100);
 
-for (const mount of document.querySelectorAll(".mount")) {
-  const canvas = mount.querySelector("canvas");
-  let drag = null;
-  mount.onpointerdown = event => {
-    if (event.button !== 0 || !event.isPrimary || drag) return;
-    const edit = $("mouseMode").value === "compose";
-    const rect = (edit ? canvas : mount).getBoundingClientRect();
-    drag = {id:event.pointerId, edit, rect, x:event.clientX, y:event.clientY};
-    mount.setPointerCapture(event.pointerId);
-  };
-  mount.onpointermove = event => {
-    if (drag?.id !== event.pointerId) return;
-    const dx = (event.clientX - drag.x) / drag.rect.width;
-    const dy = (event.clientY - drag.y) / drag.rect.height;
-    drag.x = event.clientX;
-    drag.y = event.clientY;
-    if (drag.edit) {
-      panX += dx; panY += dy;
-      schedule();
-    } else {
-      updateView(viewport.x + dx, viewport.y + dy, viewport.zoom);
-    }
-  };
-  mount.onlostpointercapture = event => { if (drag?.id === event.pointerId) drag = null; };
-  mount.addEventListener("wheel", event => {
-    if (!event.deltaY) return;
-    event.preventDefault();
-    const edit = $("mouseMode").value === "compose";
-    const rect = (edit ? canvas : mount).getBoundingClientRect();
-    const oldZoom = edit ? Number($("zoom").value) : viewport.zoom;
-    const min = edit ? Number($("zoom").min) : 25;
-    const max = edit ? Number($("zoom").max) : 800;
-    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? mount.clientHeight : 1;
-    const delta = event.deltaY * unit;
-    const scaled = Math.round(oldZoom * Math.exp(-delta * 0.002));
-    const next = Math.min(max, Math.max(min, scaled === oldZoom ? oldZoom - Math.sign(delta) : scaled));
-    if (next === oldZoom) return;
-    // Keep the point under the cursor fixed while changing scale.
-    const anchorX = (event.clientX - rect.left) / rect.width - 0.5;
-    const anchorY = (event.clientY - rect.top) / rect.height - 0.5;
-    const ratio = next / oldZoom;
-    const x = anchorX + ((edit ? panX : viewport.x) - anchorX) * ratio;
-    const y = anchorY + ((edit ? panY : viewport.y) - anchorY) * ratio;
-    if (edit) {
-      panX = x; panY = y;
-      setAdjustment("zoom", next);
-      schedule();
-    } else {
-      updateView(x, y, next);
-    }
-  }, {passive:false});
+function previewFrame(mount) {
+  const edit = $("mouseMode").value === "compose";
+  const rect = (edit ? mount.querySelector("canvas") : mount).getBoundingClientRect();
+  return edit
+    ? {edit, rect, x:panX, y:panY, zoom:Number($("zoom").value), min:Number($("zoom").min), max:Number($("zoom").max)}
+    : {...viewport, edit, rect, min:25, max:800};
 }
+
+function movePreview(frame, from, to, requestedZoom) {
+  const zoom = Math.min(frame.max, Math.max(frame.min, Math.round(requestedZoom)));
+  const ratio = zoom / frame.zoom;
+  const {left, top, width, height} = frame.rect;
+  // The image point under the initial midpoint must follow the moving midpoint.
+  const anchorX = (from.x - left) / width - 0.5;
+  const anchorY = (from.y - top) / height - 0.5;
+  const x = frame.x + (to.x - from.x) / width + (1 - ratio) * (anchorX - frame.x);
+  const y = frame.y + (to.y - from.y) / height + (1 - ratio) * (anchorY - frame.y);
+  if (!frame.edit) { updateView(x, y, zoom); return; }
+  if (panX === x && panY === y && Number($("zoom").value) === zoom) return;
+  panX = x; panY = y;
+  setAdjustment("zoom", zoom);
+  schedule();
+}
+
+const stage = $("stage");
+const contacts = new Map();
+let gesture = null;
+function contactGeometry() {
+  const [a, b] = contacts.values();
+  if (!b) return {x:a.x, y:a.y, distance:0};
+  return {x:(a.x+b.x)/2, y:(a.y+b.y)/2, distance:Math.hypot(a.x-b.x, a.y-b.y)};
+}
+function rebaseGesture() {
+  if (!contacts.size) { gesture = null; return; }
+  gesture.start = contactGeometry();
+  gesture.frame = previewFrame(gesture.mount);
+}
+stage.onpointerdown = event => {
+  const mount = event.target.closest(".mount");
+  if (!mount || event.button !== 0 || (gesture && gesture.type !== event.pointerType)) return;
+  if (!gesture) gesture = {mount, type:event.pointerType};
+  contacts.set(event.pointerId, {x:event.clientX, y:event.clientY});
+  stage.setPointerCapture(event.pointerId);
+  rebaseGesture();
+};
+stage.onpointermove = event => {
+  if (!contacts.has(event.pointerId)) return;
+  contacts.set(event.pointerId, {x:event.clientX, y:event.clientY});
+  const current = contactGeometry();
+  const {start, frame} = gesture;
+  const scale = start.distance > 0 ? current.distance / start.distance : 1;
+  movePreview(frame, start, current, frame.zoom * scale);
+  if (start.distance === 0 && current.distance > 0) rebaseGesture();
+};
+function endContact(event) {
+  if (contacts.delete(event.pointerId)) rebaseGesture();
+}
+stage.onpointerup = stage.onpointercancel = endContact;
+stage.onlostpointercapture = event => { if (event.target === stage) endContact(event); };
+stage.addEventListener("wheel", event => {
+  const mount = event.target.closest(".mount");
+  if (!mount || !event.deltaY) return;
+  event.preventDefault();
+  const frame = previewFrame(mount);
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? mount.clientHeight : 1;
+  const delta = event.deltaY * unit;
+  const scaled = Math.round(frame.zoom * Math.exp(-delta * 0.002));
+  const anchor = {x:event.clientX, y:event.clientY};
+  movePreview(frame, anchor, anchor, scaled === frame.zoom ? frame.zoom - Math.sign(delta) : scaled);
+  if (gesture) rebaseGesture();
+}, {passive:false});
 
 async function loadImage(file) {
   if(!file) return;
