@@ -214,16 +214,21 @@ function sync(p,s) {
   $("filename").textContent=filename;
   $("sourceInfo").textContent=image.width+" × "+image.height+" px";
 }
+function imagePlacement(w,h,zoom) {
+  const angle=Number($("rotation").value), swap=angle%180!==0;
+  const iw=swap ? image.height : image.width, ih=swap ? image.width : image.height;
+  const fit=$("fit").value;
+  const factor=(fit==="cover" ? Math.max : Math.min)(w/iw,h/ih);
+  const sx=(fit==="stretch" ? w/iw : factor)*zoom/100;
+  const sy=(fit==="stretch" ? h/ih : factor)*zoom/100;
+  return {angle,sx,sy,width:iw*sx,height:ih*sy};
+}
 function compose({w,h}) {
   source.width=w;source.height=h;
   inputCtx.fillStyle="#ffffff"; inputCtx.fillRect(0,0,w,h);
-  const angle=Number($("rotation").value), swap=angle%180!==0;
-  const iw=swap ? image.height : image.width, ih=swap ? image.width : image.height;
-  const fit=$("fit").value, zoom=Number($("zoom").value)/100;
-  const factor=(fit==="cover" ? Math.max : Math.min)(w/iw,h/ih);
-  const sx=fit==="stretch" ? w/iw : factor, sy=fit==="stretch" ? h/ih : factor;
+  const placement=imagePlacement(w,h,Number($("zoom").value));
   inputCtx.save();inputCtx.translate(w*(.5+panX),h*(.5+panY));
-  inputCtx.scale(sx*zoom,sy*zoom);inputCtx.rotate(angle*Math.PI/180);
+  inputCtx.scale(placement.sx,placement.sy);inputCtx.rotate(placement.angle*Math.PI/180);
   inputCtx.imageSmoothingQuality="high";
   inputCtx.drawImage(image,-image.width/2,-image.height/2);
   inputCtx.restore();
@@ -366,16 +371,37 @@ function previewFrame(mount) {
     : {...viewport, edit, rect, min:25, max:800};
 }
 
-function movePreview(frame, from, to, requestedZoom) {
+// Offsets are fractions of the canvas. Attraction and release use visible CSS pixels.
+function snapAxis(raw, previous, edge, pixels, held) {
+  if (held!==null && Math.abs(raw-held)*pixels<=14) return held;
+  let closest=null, distance=Infinity;
+  for (const target of [edge,-edge]) {
+    const gap=Math.abs(raw-target)*pixels;
+    if (gap<=8 && gap<distance && (target-previous)*(raw-previous)>0) {
+      closest=target; distance=gap;
+    }
+  }
+  return closest;
+}
+
+function movePreview(frame, from, to, requestedZoom, snap=null) {
   const zoom = Math.min(frame.max, Math.max(frame.min, Math.round(requestedZoom)));
   const ratio = zoom / frame.zoom;
   const {left, top, width, height} = frame.rect;
   // The image point under the initial midpoint must follow the moving midpoint.
   const anchorX = (from.x - left) / width - 0.5;
   const anchorY = (from.y - top) / height - 0.5;
-  const x = frame.x + (to.x - from.x) / width + (1 - ratio) * (anchorX - frame.x);
-  const y = frame.y + (to.y - from.y) / height + (1 - ratio) * (anchorY - frame.y);
+  let x = frame.x + (to.x - from.x) / width + (1 - ratio) * (anchorX - frame.x);
+  let y = frame.y + (to.y - from.y) / height + (1 - ratio) * (anchorY - frame.y);
   if (!frame.edit) { updateView(x, y, zoom); return; }
+  if (snap) {
+    snap.x=snapAxis(x,snap.rawX,snap.left,width,snap.x);
+    snap.y=snapAxis(y,snap.rawY,snap.top,height,snap.y);
+    snap.rawX=x; snap.rawY=y;
+    stage.dataset.snapX=snap.x===null ? "" : snap.left===0 ? "both" : snap.x===snap.left ? "left" : "right";
+    stage.dataset.snapY=snap.y===null ? "" : snap.top===0 ? "both" : snap.y===snap.top ? "top" : "bottom";
+    x=snap.x ?? x; y=snap.y ?? y;
+  }
   if (panX === x && panY === y && Number($("zoom").value) === zoom) return;
   panX = x; panY = y;
   setAdjustment("zoom", zoom);
@@ -391,10 +417,26 @@ function contactGeometry() {
   return {x:(a.x+b.x)/2, y:(a.y+b.y)/2, distance:Math.hypot(a.x-b.x, a.y-b.y)};
 }
 function rebaseGesture() {
+  delete stage.dataset.snapX;
+  delete stage.dataset.snapY;
   if (!contacts.size) { gesture = null; return; }
   gesture.start = contactGeometry();
-  gesture.frame = previewFrame(gesture.mount);
+  const frame=previewFrame(gesture.mount);
+  gesture.frame=frame;
+  gesture.snap=null;
+  if (frame.edit && contacts.size===1 && $("edgeSnap").checked) {
+    const placement=imagePlacement(source.width,source.height,frame.zoom);
+    // Position of the image center when its left/top edge meets the matching canvas edge.
+    const offset=(imageSize,canvasSize)=>Math.abs(imageSize-canvasSize)<1e-8 ? 0 : (imageSize/canvasSize-1)/2;
+    gesture.snap={left:offset(placement.width,source.width), top:offset(placement.height,source.height),
+      rawX:frame.x,rawY:frame.y,x:null,y:null};
+  }
 }
+$("edgeSnap").onchange=rebaseGesture;
+$("mouseMode").onchange=()=>{
+  $("edgeSnapControl").hidden=$("mouseMode").value!=="compose";
+  rebaseGesture();
+};
 stage.onpointerdown = event => {
   const mount = event.target.closest(".mount");
   if (!mount || event.button !== 0 || (gesture && gesture.type !== event.pointerType)) return;
@@ -409,7 +451,7 @@ stage.onpointermove = event => {
   const current = contactGeometry();
   const {start, frame} = gesture;
   const scale = start.distance > 0 ? current.distance / start.distance : 1;
-  movePreview(frame, start, current, frame.zoom * scale);
+  movePreview(frame, start, current, frame.zoom * scale, gesture.snap);
   if (start.distance === 0 && current.distance > 0) rebaseGesture();
 };
 function endContact(event) {
