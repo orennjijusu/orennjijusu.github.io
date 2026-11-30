@@ -16,7 +16,7 @@
   <div class="wrap top-inner">
     <div class="brand"><span class="brandmark" aria-hidden="true"></span><strong>墨水屏工作台</strong><span class="wordmark">EINK STUDIO</span></div>
     <div class="top-actions">
-      <button type="button" id="open-feedback" class="feedback-link" aria-haspopup="dialog">问题反馈</button>
+      <button type="button" id="open-feedback" class="feedback-link" disabled>问题反馈<span>（暂未开放）</span></button>
       <button id="connect" class="connect"><span class="dot"></span><span id="portLabel">连接设备</span></button>
     </div>
   </div>
@@ -46,21 +46,36 @@
 <section class="editor card" aria-labelledby="previewTitle">
 <div class="card-head"><h2 id="previewTitle">画布预览</h2><div class="switch" aria-label="预览视图"><button data-view="both" aria-pressed="true">对照</button><button data-view="source" aria-pressed="false">原图</button><button data-view="output" aria-pressed="false">输出</button></div></div>
 <div class="stage" id="stage" data-view="both">
-<figure class="pane source-pane"><figcaption><i></i> 输入原图</figcaption><div class="mount"><canvas id="source" aria-label="原图裁切预览"></canvas></div></figure>
+<figure class="pane source-pane"><figcaption><i></i> 输入原图</figcaption><div class="mount"><div class="preview-layer"><canvas id="source" aria-label="原图裁切预览"></canvas></div></div></figure>
 <figure class="pane result-pane">
   <figcaption><i></i> 墨屏效果</figcaption>
   <div class="mount device-mount">
-    <div class="screen-housing" id="screenHousing">
+    <div class="preview-layer"><div class="screen-housing" id="screenHousing">
       <div class="screen-window"><canvas id="output" aria-label="电子纸量化效果"></canvas></div>
       <div class="housing-edge" aria-hidden="true"><span></span></div>
-    </div>
+    </div></div>
   </div>
 </figure>
+</div>
+<div class="preview-tools">
+  <select id="mouseMode" aria-label="画布鼠标操作"><option value="view">查看画布</option><option value="compose">调整构图</option></select>
+  <small>拖动平移 · 滚轮缩放</small>
+  <button type="button" id="resetView" disabled>复位视图 <span id="viewScale">100%</span></button>
 </div>
 <div class="filebar"><div><strong id="filename"></strong><small id="sourceInfo"></small></div><span id="status" role="status"></span></div>
 <div class="adjust">
 <details><summary>构图与图像调整</summary>
 <div class="grid-fields"><label>适配方式<select id="fit"><option value="cover">填满画幅</option><option value="contain">完整显示</option><option value="stretch">拉伸至画幅</option></select></label><label>图片旋转<select id="rotation"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label></div>
+<template id="adjustmentTemplate">
+  <div class="adjustment">
+    <div class="adjustment-heading">
+      <label></label>
+      <span class="adjustment-value"><input type="number" step="1" inputmode="numeric"><span aria-hidden="true">%</span></span>
+    </div>
+    <div class="adjustment-limits" aria-hidden="true"><span></span><span></span></div>
+    <input type="range" step="1" title="双击恢复此项默认值">
+  </div>
+</template>
 <div id="sliders"></div><div class="checkrow"><label><input id="invert" type="checkbox"> 颜色反相</label><button id="reset" class="linkbtn">重置调整</button></div>
 </details></div>
 </section>

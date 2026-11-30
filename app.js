@@ -9,15 +9,39 @@ const sliderDefs=[
   ["contrast","对比度",25,200,100],["shadow","暗部曲线",25,200,100],
   ["saturation","饱和度",0,200,100],["vibrance","自然饱和度",0,200,100],
 ];
-for(const [id,name,min,max,value] of sliderDefs) {
-  const label=document.createElement("label");
-  label.className="slider";
-  label.textContent=name;
-  const readout=document.createElement("output");
-  readout.id=id+"Value";readout.value=value+"%";
-  const input=document.createElement("input");
-  Object.assign(input,{id,type:"range",min,max,value});
-  label.append(readout,input);$("sliders").append(label);
+function setAdjustment(id, value) {
+  const range = $(id);
+  range.value = value;
+  $(id + "Value").value = range.value;
+}
+for (const [id, name, min, max, initial] of sliderDefs) {
+  const row = $("adjustmentTemplate").content.cloneNode(true);
+  const label = row.querySelector("label");
+  const range = row.querySelector("input[type=range]");
+  const number = row.querySelector("input[type=number]");
+  const [low, high] = row.querySelectorAll(".adjustment-limits span");
+  label.htmlFor = id;
+  label.textContent = name;
+  low.textContent = min + "%";
+  high.textContent = max + "%";
+  Object.assign(range, {id, min, max, value:initial});
+  Object.assign(number, {id:id + "Value", min, max, value:initial});
+  number.setAttribute("aria-label", name + "百分比");
+  range.oninput = () => { number.value = range.value; schedule(); };
+  range.ondblclick = () => { setAdjustment(id, initial); schedule(); };
+  number.oninput = () => {
+    if (Number.isFinite(number.valueAsNumber) && number.validity.valid) {
+      range.value = number.value;
+      schedule();
+    }
+  };
+  number.onblur = () => {
+    const previous = range.value;
+    setAdjustment(id, Number.isFinite(number.valueAsNumber) ? number.valueAsNumber : previous);
+    if (range.value !== previous) schedule();
+  };
+  number.onkeydown = event => { if (event.key === "Enter") number.blur(); };
+  $("sliders").append(row);
 }
 for(const p of EINK.profiles) $("profile").add(new Option(p.name,String(p.id)));
 $("profile").add(new Option("自定义尺寸与色板","0"));
@@ -198,7 +222,7 @@ function schedule() {
 }
 function resetControls() {
   panX=panY=0;$("fit").value="cover";$("rotation").value="0";$("invert").checked=false;
-  for(const [id, , , ,value] of sliderDefs) { $(id).value=value;$(id+"Value").value=value+"%"; }
+  for (const [id, , , ,value] of sliderDefs) setAdjustment(id, value);
 }
 $("sizePreset").onchange=()=>{
   if (!$("sizePreset").value) return;
@@ -219,18 +243,77 @@ $("screenOrientation").onchange = event => {
 for (const id of ["profile","mode","passA","passB","reverse","method","serpentine","pattern","cell","rotation","fit","invert","scan","packing","flipX","flipY","negative"]) {
   $(id).addEventListener("change",()=>{if(id==="profile") panX=panY=0;schedule();});
 }
-for(const id of ["width","height","strength","tolerance","chroma",...sliderDefs.map(s=>s[0])]) {
+for(const id of ["width","height","strength","tolerance","chroma"]) {
   $(id).addEventListener("input",()=>{if($(id+"Value")) $(id+"Value").value=$(id).value+"%";schedule();});
 }
 document.querySelectorAll("button[data-view]").forEach(button=>button.onclick=()=>{
   $("stage").dataset.view=button.dataset.view;
   document.querySelectorAll("button[data-view]").forEach(b=>b.setAttribute("aria-pressed",String(b===button)));
 });
-let drag;
-source.onpointerdown=e=>{source.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,panX,panY,source.getBoundingClientRect()];};
-source.onpointermove=e=>{if(!drag)return;panX=drag[2]+(e.clientX-drag[0])/drag[4].width;panY=drag[3]+(e.clientY-drag[1])/drag[4].height;schedule();};
-source.onlostpointercapture=()=>{drag=null;};
-source.onpointerup=e=>{if(source.hasPointerCapture(e.pointerId)) source.releasePointerCapture(e.pointerId);};
+const previewLayers = document.querySelectorAll(".preview-layer");
+const viewport = {x:0, y:0, zoom:100};
+function updateView(x, y, zoom) {
+  Object.assign(viewport, {x, y, zoom});
+  for (const layer of previewLayers) {
+    layer.style.transform = `translate(${100*x}%, ${100*y}%) scale(${zoom/100})`;
+  }
+  $("viewScale").textContent = zoom + "%";
+  $("resetView").disabled = x === 0 && y === 0 && zoom === 100;
+}
+$("resetView").onclick = () => updateView(0, 0, 100);
+
+for (const mount of document.querySelectorAll(".mount")) {
+  const canvas = mount.querySelector("canvas");
+  let drag = null;
+  mount.onpointerdown = event => {
+    if (event.button !== 0 || !event.isPrimary || drag) return;
+    const edit = $("mouseMode").value === "compose";
+    const rect = (edit ? canvas : mount).getBoundingClientRect();
+    drag = {id:event.pointerId, edit, rect, x:event.clientX, y:event.clientY};
+    mount.setPointerCapture(event.pointerId);
+  };
+  mount.onpointermove = event => {
+    if (drag?.id !== event.pointerId) return;
+    const dx = (event.clientX - drag.x) / drag.rect.width;
+    const dy = (event.clientY - drag.y) / drag.rect.height;
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    if (drag.edit) {
+      panX += dx; panY += dy;
+      schedule();
+    } else {
+      updateView(viewport.x + dx, viewport.y + dy, viewport.zoom);
+    }
+  };
+  mount.onlostpointercapture = event => { if (drag?.id === event.pointerId) drag = null; };
+  mount.addEventListener("wheel", event => {
+    if (!event.deltaY) return;
+    event.preventDefault();
+    const edit = $("mouseMode").value === "compose";
+    const rect = (edit ? canvas : mount).getBoundingClientRect();
+    const oldZoom = edit ? Number($("zoom").value) : viewport.zoom;
+    const min = edit ? Number($("zoom").min) : 25;
+    const max = edit ? Number($("zoom").max) : 800;
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? mount.clientHeight : 1;
+    const delta = event.deltaY * unit;
+    const scaled = Math.round(oldZoom * Math.exp(-delta * 0.002));
+    const next = Math.min(max, Math.max(min, scaled === oldZoom ? oldZoom - Math.sign(delta) : scaled));
+    if (next === oldZoom) return;
+    // Keep the point under the cursor fixed while changing scale.
+    const anchorX = (event.clientX - rect.left) / rect.width - 0.5;
+    const anchorY = (event.clientY - rect.top) / rect.height - 0.5;
+    const ratio = next / oldZoom;
+    const x = anchorX + ((edit ? panX : viewport.x) - anchorX) * ratio;
+    const y = anchorY + ((edit ? panY : viewport.y) - anchorY) * ratio;
+    if (edit) {
+      panX = x; panY = y;
+      setAdjustment("zoom", next);
+      schedule();
+    } else {
+      updateView(x, y, next);
+    }
+  }, {passive:false});
+}
 
 async function loadImage(file) {
   if(!file) return;
@@ -240,7 +323,7 @@ async function loadImage(file) {
     const next=new Image();next.src=url;await next.decode();
     if(ticket!==importing) return;
     if(!next.naturalWidth || !next.naturalHeight) throw Error("图片没有有效尺寸");
-    image=next; filename=file.name; resetControls(); schedule();
+    image=next; filename=file.name; resetControls(); updateView(0, 0, 100); schedule();
   } catch(e) { if(ticket===importing) $("status").textContent="无法读取图片，请尝试 PNG、JPEG 或 WebP。"; }
   finally {URL.revokeObjectURL(url);}
 }

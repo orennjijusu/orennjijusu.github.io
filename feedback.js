@@ -2,6 +2,7 @@
 
 (() => {
   const byId = id => document.getElementById(id);
+  if (byId("open-feedback").disabled) return;
   const dialog = byId("feedback-dialog");
   const form = byId("feedback-form");
   const message = byId("feedback-message");
@@ -12,6 +13,14 @@
   const submit = form.querySelector("button[type=submit]");
   const attachments = [];
   const configured = document.querySelector('meta[name="feedback-api"]').content.trim();
+  byId("close-feedback").onclick = () => dialog.close();
+  if (!configured && location.hostname.endsWith(".github.io")) {
+    form.hidden = true;
+    byId("my-feedback").closest("section").hidden = true;
+    message.textContent = "网站尚未接入线上反馈服务，暂时无法提交或查询反馈。";
+    byId("open-feedback").onclick = () => dialog.showModal();
+    return;
+  }
   const origin = configured || (location.protocol === "file:" ? "http://127.0.0.1:18763" : location.origin);
   const base = new URL("/api/feedback", origin).href;
   const storageKey = "eink-feedback:" + base;
@@ -133,12 +142,11 @@
       }
       note.textContent = durable ? (items.length ? "" : "当前浏览器还没有提交记录。") : "浏览器存储不可用，本次关闭页面后将无法查询这些记录。";
     } catch {
-      if (current === refreshNumber) note.textContent = "暂时无法刷新状态。请确认反馈服务已启动，再试一次。";
+      if (current === refreshNumber) note.textContent = "暂时无法连接反馈服务，请稍后再试。";
     }
   }
 
   byId("open-feedback").onclick = () => { dialog.showModal(); refresh(); };
-  byId("close-feedback").onclick = () => dialog.close();
   byId("refresh-feedback").onclick = refresh;
   form.onsubmit = async event => {
     event.preventDefault();
