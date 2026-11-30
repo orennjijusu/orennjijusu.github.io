@@ -67,9 +67,25 @@ const EINK = (() => {
     if (p.negative) for(let i=0;i<bytes;i++) out[i]^=255;
     return out;
   }
-  function encode(p, idx, pairs, reversePass = false) {
+  // Undo the panel's clockwise mounting rotation before its native scan or plane packing.
+  function nativePixels(pixels, w, h, angle) {
+    if (angle === 0) return pixels;
+    if (angle === 180) return Uint8Array.from(pixels).reverse();
+    if (angle !== 90 && angle !== 270) throw Error("屏幕方向须为 0°、90°、180° 或 270°");
+    const native = new Uint8Array(pixels.length);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        // In either quarter turn the displayed canvas has h columns.
+        const displayIndex = angle === 90 ? x * h + (h - 1 - y) : (w - 1 - x) * h + y;
+        native[y * w + x] = pixels[displayIndex];
+      }
+    }
+    return native;
+  }
+  function encode(p, pixels, pairs, reversePass = false, orientation = 0) {
     const {id,w,h} = p;
-    if (idx.length !== w*h) throw Error("像素数量与屏幕尺寸不符");
+    if (pixels.length !== w*h) throw Error("像素数量与屏幕尺寸不符");
+    const idx = nativePixels(pixels, w, h, orientation);
     if (!id) return encodeCustom(p,idx);
     const out = new Uint8Array(p.bytes);
     let pos = 0;
