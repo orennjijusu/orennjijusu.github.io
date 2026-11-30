@@ -1,207 +1,70 @@
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  
-  
-  <title>Hexo</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-  <meta property="og:type" content="website">
-<meta property="og:title" content="Hexo">
-<meta property="og:url" content="http://example.com/index.html">
-<meta property="og:site_name" content="Hexo">
-<meta property="og:locale" content="en_US">
-<meta property="article:author" content="John Doe">
-<meta name="twitter:card" content="summary">
-  
-    <link rel="alternate" href="/atom.xml" title="Hexo" type="application/atom+xml">
-  
-  
-    <link rel="shortcut icon" href="/favicon.png">
-  
-  
-    
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/typeface-source-code-pro@0.0.71/index.min.css">
-
-  
-  
-<link rel="stylesheet" href="/css/style.css">
-
-  
-    
-<link rel="stylesheet" href="/fancybox/jquery.fancybox.min.css">
-
-  
-<meta name="generator" content="Hexo 6.3.0"></head>
-
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f6f7fa">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src blob:; img-src 'self' blob: data:; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>墨水屏工作台 · EINK Studio</title>
+<link rel="stylesheet" href="./style.css"><link rel="icon" href="data:,">
+<script defer src="./frames.js"></script><script defer src="./calibration.js"></script><script defer src="./convert.js"></script>
+<script defer src="./serial.js"></script><script defer src="./sample.js"></script><script defer src="./app.js"></script>
+</head>
 <body>
-  <div id="container">
-    <div id="wrap">
-      <header id="header">
-  <div id="banner"></div>
-  <div id="header-outer" class="outer">
-    <div id="header-title" class="inner">
-      <h1 id="logo-wrap">
-        <a href="/" id="logo">Hexo</a>
-      </h1>
-      
-    </div>
-    <div id="header-inner" class="inner">
-      <nav id="main-nav">
-        <a id="main-nav-toggle" class="nav-icon"></a>
-        
-          <a class="main-nav-link" href="/">Home</a>
-        
-          <a class="main-nav-link" href="/archives">Archives</a>
-        
-      </nav>
-      <nav id="sub-nav">
-        
-          <a id="nav-rss-link" class="nav-icon" href="/atom.xml" title="RSS Feed"></a>
-        
-        <a id="nav-search-btn" class="nav-icon" title="Search"></a>
-      </nav>
-      <div id="search-form-wrap">
-        <form action="//google.com/search" method="get" accept-charset="UTF-8" class="search-form"><input type="search" name="q" class="search-form-input" placeholder="Search"><button type="submit" class="search-form-submit">&#xF002;</button><input type="hidden" name="sitesearch" value="http://example.com"></form>
-      </div>
-    </div>
-  </div>
-</header>
-
-      <div class="outer">
-        <section id="main">
-  
-    <article id="post-hello-world" class="h-entry article article-type-post" itemprop="blogPost" itemscope itemtype="https://schema.org/BlogPosting">
-  <div class="article-meta">
-    <a href="/2023/02/16/hello-world/" class="article-date">
-  <time class="dt-published" datetime="2023-02-16T10:20:10.326Z" itemprop="datePublished">2023-02-16</time>
-</a>
-    
-  </div>
-  <div class="article-inner">
-    
-    
-      <header class="article-header">
-        
-  
-    <h1 itemprop="name">
-      <a class="p-name article-title" href="/2023/02/16/hello-world/">Hello World</a>
-    </h1>
-  
-
-      </header>
-    
-    <div class="e-content article-entry" itemprop="articleBody">
-      
-        <p>Welcome to <a target="_blank" rel="noopener" href="https://hexo.io/">Hexo</a>! This is your very first post. Check <a target="_blank" rel="noopener" href="https://hexo.io/docs/">documentation</a> for more info. If you get any problems when using Hexo, you can find the answer in <a target="_blank" rel="noopener" href="https://hexo.io/docs/troubleshooting.html">troubleshooting</a> or you can ask me on <a target="_blank" rel="noopener" href="https://github.com/hexojs/hexo/issues">GitHub</a>.</p>
-<h2 id="Quick-Start"><a href="#Quick-Start" class="headerlink" title="Quick Start"></a>Quick Start</h2><h3 id="Create-a-new-post"><a href="#Create-a-new-post" class="headerlink" title="Create a new post"></a>Create a new post</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">$ hexo new <span class="string">&quot;My New Post&quot;</span></span><br></pre></td></tr></table></figure>
-
-<p>More info: <a target="_blank" rel="noopener" href="https://hexo.io/docs/writing.html">Writing</a></p>
-<h3 id="Run-server"><a href="#Run-server" class="headerlink" title="Run server"></a>Run server</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">$ hexo server</span><br></pre></td></tr></table></figure>
-
-<p>More info: <a target="_blank" rel="noopener" href="https://hexo.io/docs/server.html">Server</a></p>
-<h3 id="Generate-static-files"><a href="#Generate-static-files" class="headerlink" title="Generate static files"></a>Generate static files</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">$ hexo generate</span><br></pre></td></tr></table></figure>
-
-<p>More info: <a target="_blank" rel="noopener" href="https://hexo.io/docs/generating.html">Generating</a></p>
-<h3 id="Deploy-to-remote-sites"><a href="#Deploy-to-remote-sites" class="headerlink" title="Deploy to remote sites"></a>Deploy to remote sites</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">$ hexo deploy</span><br></pre></td></tr></table></figure>
-
-<p>More info: <a target="_blank" rel="noopener" href="https://hexo.io/docs/one-command-deployment.html">Deployment</a></p>
-
-      
-    </div>
-    <footer class="article-footer">
-      <a data-url="http://example.com/2023/02/16/hello-world/" data-id="cle6yl3a70000xsvwbwklblhe" data-title="Hello World" class="article-share-link">Share</a>
-      
-      
-      
-    </footer>
-  </div>
-  
-</article>
-
-
-
-  
-
-
+<header class="top"><div class="wrap top-inner"><div class="brand"><span class="brandmark" aria-hidden="true"></span><strong>墨水屏工作台</strong><span class="wordmark">EINK STUDIO</span></div><button id="connect" class="connect"><span class="dot"></span><span id="portLabel">连接设备</span></button></div></header>
+<main class="wrap">
+<div class="title-row"><div><h1>图像转换</h1><p>为电子纸屏幕生成图像与驱动数据</p></div><button id="import" class="primary"><span aria-hidden="true">＋</span> 导入图片</button><input type="file" id="file" accept="image/*" hidden></div>
+<div class="layout">
+<section class="editor card" aria-labelledby="previewTitle">
+<div class="card-head"><h2 id="previewTitle">画布预览</h2><div class="switch" aria-label="预览视图"><button data-view="both" aria-pressed="true">对照</button><button data-view="source" aria-pressed="false">原图</button><button data-view="output" aria-pressed="false">输出</button></div></div>
+<div class="stage" id="stage" data-view="both">
+<figure class="pane source-pane"><figcaption><i></i> 输入原图</figcaption><div class="mount"><canvas id="source" aria-label="原图裁切预览"></canvas></div></figure>
+<figure class="pane result-pane"><figcaption><i></i> 墨屏效果</figcaption><div class="mount"><canvas id="output" aria-label="电子纸量化效果"></canvas></div></figure>
+</div>
+<div class="filebar"><div><strong id="filename"></strong><small id="sourceInfo"></small></div><span id="status" role="status"></span></div>
+<div class="adjust">
+<details><summary>构图与图像调整</summary>
+<div class="grid-fields"><label>适配方式<select id="fit"><option value="cover">填满画幅</option><option value="contain">完整显示</option><option value="stretch">拉伸至画幅</option></select></label><label>旋转<select id="rotation"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label></div>
+<div id="sliders"></div><div class="checkrow"><label><input id="invert" type="checkbox"> 颜色反相</label><button id="reset" class="linkbtn">重置调整</button></div>
+</details></div>
 </section>
-        
-          <aside id="sidebar">
-  
-    
-
-  
-    
-
-  
-    
-  
-    
-  <div class="widget-wrap">
-    <h3 class="widget-title">Archives</h3>
-    <div class="widget">
-      <ul class="archive-list"><li class="archive-list-item"><a class="archive-list-link" href="/archives/2023/02/">February 2023</a></li></ul>
-    </div>
-  </div>
-
-
-  
-    
-  <div class="widget-wrap">
-    <h3 class="widget-title">Recent Posts</h3>
-    <div class="widget">
-      <ul>
-        
-          <li>
-            <a href="/2023/02/16/hello-world/">Hello World</a>
-          </li>
-        
-      </ul>
-    </div>
-  </div>
-
-  
+<aside class="card settings"><div class="card-head"><h2>转换设置</h2><span class="caption">OUTPUT</span></div>
+<div class="section"><label for="profile">目标屏幕</label><select id="profile"></select>
+<div class="grid-fields" id="customSize" hidden><label>宽度<input id="width" type="number" min="16" max="2000" value="400"></label><label>高度<input id="height" type="number" min="16" max="2000" value="300"></label></div>
+<details id="customLayout" hidden><summary>自定义尺寸与编码</summary>
+<label>常用分辨率<select id="sizePreset"><option value="">选择预设</option></select></label>
+<div class="grid-fields"><label>打包格式<select id="packing"><option value="auto">自动位深</option><option value="1">1 bpp</option><option value="2">2 bpp</option><option value="4">4 bpp</option><option value="planes">每种墨色一层</option></select></label>
+<label>扫描顺序<select id="scan"><option value="rows">逐行</option><option value="columns">逐列</option><option value="ybands">纵向 8 像素带</option><option value="xbands">横向 8 像素带</option><option value="interlace">左右交错列</option><option value="split">左右分屏</option></select></label></div>
+<div class="checkrow"><label><input type="checkbox" id="flipX"> 水平翻转</label><label><input type="checkbox" id="flipY"> 垂直翻转</label></div>
+<label class="check"><input type="checkbox" id="negative"> 数据按位取反</label></details>
+<div class="spec"><div><small>输出分辨率</small><strong id="resolution"></strong></div><div><small>帧大小</small><strong id="byteSize"></strong></div></div>
+<label id="modeLabel" for="mode">E6 双帧模式</label><select id="mode"><option value="base">标准六色</option><option value="extended">视觉扩展色</option><option value="measured">实测混合色</option><option value="chart">6 × 6 双帧色卡</option><option value="black">深黑对照</option><option value="solid">固定双帧测试</option></select>
+<div class="grid-fields" id="pairInputs" hidden><label>第一遍<select id="passA"></select></label><label>第二遍<select id="passB"></select></label></div><label class="check" id="reverseLabel"><input type="checkbox" id="reverse"> 交换两遍帧序</label>
+<div class="label-row"><label>输出色板</label><span id="paletteCount"></span></div><div id="palette" class="palette"></div>
+<div id="customColors" hidden><button id="addColor">加色</button> <button id="removeColor">减色</button> <button id="extract">从原图提取</button></div>
+</div>
+<div class="section"><label for="method">抖动算法</label>
+<select id="method">
+  <optgroup id="diffusionMethods" label="误差扩散">
+    <option value="jarvis">Jarvis · 误差扩散</option>
+    <option value="floyd">Floyd–Steinberg</option>
+    <option value="stucki">Stucki</option>
+    <option value="atkinson">Atkinson（未验证）</option>
+    <option value="burkes">Burkes（未验证）</option>
+    <option value="sierra">Sierra 三行（未验证）</option>
+    <option value="sierraLite">Sierra Lite（未验证）</option>
+  </optgroup>
+  <option value="ordered">有序抖动</option>
+  <option value="luma">亮度半色调</option>
+  <option value="nearest">最近色 · 无抖动</option>
+</select>
+<div id="diffusion"><label class="check"><input type="checkbox" id="serpentine" checked> 蛇形扫描</label><label class="slider">扩散强度 <output id="strengthValue">100%</output><input type="range" id="strength" min="0" max="100" value="100"></label></div>
+<div class="grid-fields" id="ordered" hidden><label>纹理<select id="pattern"><option value="dot">点阵</option><option value="line">斜线</option><option value="maze">迷宫</option><option value="checker">棋盘</option></select></label><label>周期<select id="cell"><option>2</option><option selected>4</option><option>8</option><option>16</option></select></label></div>
+<div id="lumaOptions" hidden><label class="slider">色彩保留 <output id="chromaValue">50%</output><input type="range" id="chroma" min="0" max="100" value="50"></label><label class="slider">色差容忍度 <output id="toleranceValue">50%</output><input type="range" id="tolerance" min="0" max="100" value="50"></label></div></div>
+<div class="section export"><label for="format">导出文件</label><div class="export-row"><select id="format"><option value="bin">BIN · 屏幕帧数据</option><option value="h">C · 数组头文件</option><option value="png">PNG · 效果图</option></select><button id="download" class="dark" disabled>导出</button></div>
+<button id="send" class="send" disabled>发送到设备</button>
+<label class="check"><input type="checkbox" id="sleep" checked> 发送成功后休眠</label>
+<div id="serialState" role="status"></div><progress id="progress" max="1" value="0" hidden></progress><button id="cancel" hidden>取消发送</button><details id="console" hidden><summary>设备日志</summary><pre id="log"></pre></details></div>
 </aside>
-        
-      </div>
-      <footer id="footer">
-  
-  <div class="outer">
-    <div id="footer-info" class="inner">
-      
-      &copy; 2023 John Doe<br>
-      Powered by <a href="https://hexo.io/" target="_blank">Hexo</a>
-    </div>
-  </div>
-</footer>
-
-    </div>
-    <nav id="mobile-nav">
-  
-    <a href="/" class="mobile-nav-link">Home</a>
-  
-    <a href="/archives" class="mobile-nav-link">Archives</a>
-  
-</nav>
-    
-
-
-<script src="/js/jquery-3.4.1.min.js"></script>
-
-
-
-  
-<script src="/fancybox/jquery.fancybox.min.js"></script>
-
-
-
-
-<script src="/js/script.js"></script>
-
-
-
-
-
-  </div>
-</body>
-</html>
+</div><footer><span><i></i> 图片仅在此浏览器内处理</span><span>EINK PicTransfer</span></footer>
+</main>
+</body></html>
