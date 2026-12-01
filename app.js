@@ -67,7 +67,7 @@ let customPalette=["#000000","#ffffff","#dc0000"];
 let panX=0,panY=0, revision=0, timer=0, worker=null, result=null;
 let screenAngle = Number($("screenOrientation").value);
 let port=null, sending=null, portBusy=false, importing=0;
-const workerSource=[convertDitherV001,convertDitherV002,spatialMixPlanner,blueNoiseRanks,
+const workerSource=[floydSteinbergUniform,convertDitherV001,convertDitherV002,spatialMixPlanner,blueNoiseRanks,
   riemersmaDither,graphicRegions,mapPanelLightness,convertImage].map(fn=>fn.toString()).join("\n")+
 ";onmessage=e=>{try{const r=convertImage(e.data);postMessage(r,[r.idx.buffer,r.rgba.buffer])}catch(e){postMessage({error:e.message})}}";
 const workerURL=URL.createObjectURL(new Blob([workerSource],{type:"text/javascript"}));
@@ -209,7 +209,7 @@ function sync(p,s) {
   $("mixControls").hidden=s.diagnostic || !spatial;
   $("pattern").parentElement.hidden=selectedMethod.value==="blue-noise-v0.0.3";
   $("cellLabel").textContent=selectedMethod.value==="blue-noise-v0.0.3" ? "配比网格边长" : "周期";
-  $("serpentine").parentElement.hidden=selectedMethod.value==="riemersma-v0.0.3";
+  $("serpentine").parentElement.hidden=["riemersma-v0.0.3","floyd-uniform-v0.0.5"].includes(selectedMethod.value);
   $("lumaOptions").hidden=s.diagnostic || s.mode==="measured" || $("method").value!=="luma";
   $("filename").textContent=filename;
   $("sourceInfo").textContent=image.width+" × "+image.height+" px";

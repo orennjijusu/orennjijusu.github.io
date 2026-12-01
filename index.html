@@ -132,6 +132,7 @@
     <option value="jarvis-v0.0.1" data-note="V0.0.1 减少轮廓两侧的误差传递。标准模式改用线性光选色，E6 实测模式用标定 XYZ 选色和扩散。可用细线和相邻蓝色色块对比。">Jarvis · 误差扩散（优化V0.0.1,未验证）</option>
     <option value="jarvis-v0.0.2" data-note="V0.0.2 在 V0.0.1 的边缘处理基础上，将亮度与两项色差分开选色和扩散，减少中性灰里的彩色杂点。可对比测试图的灰阶和灰色色块。">Jarvis · 误差扩散（优化V0.0.2,未验证）</option>
     <option value="floyd" data-note="将误差扩散给后续 4 个像素。">Floyd–Steinberg</option>
+    <option value="floyd-uniform-v0.0.5" data-note="V0.0.5 移植桌面版 Uniform。固定从左到右扫描，向右、左下、下、右下各分配约 1/8 的误差。可调扩散强度。E6 实测模式按标定表的预览 RGB 选色。">Floyd-Steinberg Uniform（V0.0.5,未验证）</option>
     <option value="stucki" data-note="将误差按 Stucki 权重扩散给后续 12 个像素。">Stucki</option>
     <option value="atkinson" data-note="将误差的四分之三分给后续 6 个像素。">Atkinson（未验证）</option>
     <option value="burkes" data-note="在当前行和下一行的 7 个像素间扩散误差。">Burkes（未验证）</option>

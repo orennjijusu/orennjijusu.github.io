@@ -105,6 +105,7 @@ function convertImage({pixels, w, h, palette, options}) {
     if (softInk.size) work.set(softClip(work[3*i],work[3*i+1],work[3*i+2]),3*i);
   }
   if (options.toneMap && options.calibration) mapPanelLightness(work, options.calibration);
+  if (method === "floyd-uniform-v0.0.5") return floydSteinbergUniform(work,w,h,rgb,strength);
   function bayer(x,y,size) {
     let value=0;
     for (let bit=1;bit<size;bit*=2) {
@@ -268,6 +269,53 @@ function convertImage({pixels, w, h, palette, options}) {
   }
   return {idx,rgba};
 }
+// Port of Algorithm/jarvis.py fs_uniform_dither with the desktop worker's left-to-right scan.
+function floydSteinbergUniform(work, w, h, palette, strength) {
+  const idx=new Uint8Array(w*h), rgba=new Uint8ClampedArray(w*h*4);
+  const f32=Math.fround;
+  function closest(j) {
+    let best=0, min=Infinity;
+    for (let k=0;k<palette.length;k++) {
+      const ink=palette[k];
+      const r=f32(work[j]-ink[0]), g=f32(work[j+1]-ink[1]), b=f32(work[j+2]-ink[2]);
+      const d=f32(f32(f32(r*r)+f32(g*g))+f32(b*b));
+      if (d<min) { min=d; best=k; }
+    }
+    return best;
+  }
+  if (strength<100) {
+    // GenWorker blends toward the nearest ink before diffusion at reduced strength.
+    const blend=f32(1-strength/100);
+    for (let j=0;j<work.length;j+=3) {
+      const ink=palette[closest(j)];
+      for (let c=0;c<3;c++) work[j+c]+=f32(f32(ink[c]-work[j+c])*blend);
+    }
+  }
+  const step=new Int16Array(3);
+  function spread(j) {
+    for (let c=0;c<3;c++) work[j+c]=Math.min(255, Math.max(0, work[j+c]+step[c]));
+  }
+  for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
+    const i=y*w+x, j=3*i;
+    const best=closest(j), ink=palette[best];
+    idx[i]=best;
+    for (let c=0;c<3;c++) {
+      const error=Math.trunc(f32(work[j+c]+0.5))-ink[c];
+      step[c]=(2*error)>>4;
+      rgba[4*i+c]=ink[c];
+    }
+    rgba[4*i+3]=255;
+    if (x+1<w) spread(j+3);
+    if (y+1<h) {
+      const below=j+3*w;
+      if (x>0) spread(below-3);
+      spread(below);
+      if (x+1<w) spread(below+3);
+    }
+  }
+  return {idx,rgba};
+}
+
 // Experimental palette selection and error diffusion. Original method IDs never enter here.
 function convertDitherV001(source, w, h, rgb, options, jarvis, threshold) {
   const {calibration, strength = 100, serpentine = true} = options;
