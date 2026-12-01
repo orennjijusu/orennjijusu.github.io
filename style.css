@@ -44,7 +44,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
 .feedback-badge[data-state="已完成"]{color:#196344;background:#e0f2e6}
 .brand{gap:12px;font-size:19px;font-weight:750;letter-spacing:.015em}
 .brandmark{width:30px;height:32px;border-radius:6px;background-color:var(--ink);background-image:radial-gradient(#fff 1.35px,transparent 1.55px);background-size:6px 6px;background-position:0 0;border:5px solid var(--ink);transform:skewY(-5deg)}
-.wordmark,.caption,footer>span:last-child,.spec strong{font-family:"IBM Plex Mono",Consolas,monospace}
+.wordmark,.caption,.release-info>span:first-child,.spec strong{font-family:"IBM Plex Mono",Consolas,monospace}
 .wordmark{font-size:11px;letter-spacing:.13em;color:var(--muted);border-left:1px solid var(--line);padding-left:13px}
 .connect{font-size:13px;display:flex;gap:8px;align-items:center}
 .dot,footer i,.pane figcaption i{width:7px;height:7px;border-radius:50%;background:#8796a8;display:inline-block}
@@ -61,6 +61,8 @@ h1{font-size:clamp(27px,2.5vw,36px);letter-spacing:-.055em;line-height:1.2}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(270px,318px);gap:19px;align-items:start}
 .card{border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden;box-shadow:0 2px 5px #29374907}
 .card-head{height:60px;padding:0 20px;border-bottom:1px solid var(--line)}
+.card-head.preview-head{height:auto;min-height:60px;flex-wrap:wrap;justify-content:flex-end;gap:6px 10px;padding-block:8px}
+.preview-head h2{margin-right:auto}
 h2{font-size:16px;letter-spacing:.015em}
 .caption,.label-row span{font-size:11px;color:var(--muted);letter-spacing:.09em}
 .switch{border:1px solid var(--line);border-radius:7px;background:#f4f6f9;padding:2px}
@@ -70,6 +72,10 @@ h2{font-size:16px;letter-spacing:.015em}
 .stage.dragging{outline:3px solid var(--blue);outline-offset:-3px}
 .pane{min-width:0;flex:1;display:flex;flex-direction:column;padding:18px clamp(10px,1.5vw,24px) 26px;gap:16px}
 .pane+.pane{border-left:1px solid #cfd6df}
+.stage[data-view=both][data-layout=vertical]{flex-direction:column}
+.stage[data-view=both][data-layout=vertical] .pane{flex:none}
+.stage[data-view=both][data-layout=vertical] .result-pane{border-left:0;border-top:1px solid #cfd6df}
+.stage[data-view=both][data-layout=vertical] .mount{height:clamp(250px,80vw,455px)}
 figcaption{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:650;color:#43526a}
 .result-pane figcaption i{background:var(--blue)}
 .mount{height:clamp(285px,40vw,495px);width:100%;position:relative;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
@@ -188,7 +194,13 @@ input{accent-color:var(--blue)}
 #serialState,.export summary{color:var(--muted);font-size:11px;overflow-wrap:anywhere}
 progress{accent-color:var(--blue);width:100%}
 pre{max-height:140px;overflow:auto;font-size:11px;white-space:pre-wrap;word-break:break-word}
-footer{padding:17px 1px 24px;font-size:11px;color:var(--muted)}
+footer{padding:17px 1px 24px;font-size:11px;color:var(--muted);flex-wrap:wrap;gap:6px 16px}
+.release-info{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px}
+.release-info strong,.release-info time{font-variant-numeric:tabular-nums}
+@media(max-width:460px){
+  .card-head.preview-head{display:grid;grid-template-columns:1fr auto;min-height:49px}
+  #layoutSwitch{grid-column:1/-1;justify-self:end}
+}
 footer i{width:6px;height:6px;margin-right:4px}
 @media(max-width:380px){.brand{gap:6px;font-size:16px}.connect{padding:7px 8px}}
 @media(max-width:850px){.layout{grid-template-columns:minmax(0,1fr) 251px;gap:12px}.wrap{padding:0 15px}.mount{height:310px}}

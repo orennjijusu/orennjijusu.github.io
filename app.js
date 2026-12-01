@@ -347,10 +347,27 @@ for (const id of ["profile","mode","passA","passB","reverse","method","serpentin
 for(const id of ["width","height","strength","tolerance","chroma"]) {
   $(id).addEventListener("input",()=>{if($(id+"Value")) $(id+"Value").value=$(id).value+"%";schedule();});
 }
-document.querySelectorAll("button[data-view]").forEach(button=>button.onclick=()=>{
-  $("stage").dataset.view=button.dataset.view;
-  document.querySelectorAll("button[data-view]").forEach(b=>b.setAttribute("aria-pressed",String(b===button)));
+const viewButtons=document.querySelectorAll("button[data-view]");
+viewButtons.forEach(button=>button.onclick=()=>{
+  stage.dataset.view=button.dataset.view;
+  $("layoutSwitch").hidden=button.dataset.view!=="both";
+  viewButtons.forEach(b=>b.setAttribute("aria-pressed",String(b===button)));
+  if (gesture) {
+    if (!gesture.mount.getClientRects().length) contacts.clear();
+    rebaseGesture();
+  }
 });
+const layoutButtons=$("layoutSwitch").querySelectorAll("button");
+const layoutKey="eink-preview-layout";
+function setPreviewLayout(layout) {
+  stage.dataset.layout=layout;
+  for (const button of layoutButtons) button.setAttribute("aria-pressed",String(button.dataset.layout===layout));
+  if (gesture) rebaseGesture();
+}
+for (const button of layoutButtons) button.onclick=()=>{
+  setPreviewLayout(button.dataset.layout);
+  try { localStorage.setItem(layoutKey,button.dataset.layout); } catch { /* Layout also works without storage. */ }
+};
 const previewLayers = document.querySelectorAll(".preview-layer");
 const viewport = {x:0, y:0, zoom:100};
 function updateView(x, y, zoom) {
@@ -586,4 +603,26 @@ $("send").onclick=async()=>{
 navigator.serial?.addEventListener("disconnect",e=>{
   if(e.target===port || e.port===port) {port=null;sending?.abort();$("serialState").textContent="设备已拔出";setButtons();}
 });
+async function showWebsiteUpdate() {
+  if (location.origin!=="https://orennjijusu.github.io") return;
+  const label=$("releaseLabel"), time=$("releaseTime");
+  label.textContent="正在读取网站更新时间…";
+  time.hidden=true;
+  try {
+    const response=await fetch(location.pathname,{method:"HEAD",cache:"no-cache"});
+    const timestamp=Date.parse(response.headers.get("Last-Modified") || "");
+    if (!response.ok || !Number.isFinite(timestamp)) throw Error("No deployment timestamp");
+    const date=new Date(timestamp);
+    const formatted=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit",
+      hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).format(date);
+    time.dateTime=date.toISOString();
+    time.textContent=formatted+"（北京时间）";
+    label.textContent="网站更新于";
+    time.hidden=false;
+  } catch { label.textContent="网站更新时间暂不可用"; }
+}
+try {
+  if (localStorage.getItem(layoutKey)==="vertical") setPreviewLayout("vertical");
+} catch { /* Start with the horizontal layout when storage is unavailable. */ }
+showWebsiteUpdate();
 schedule();

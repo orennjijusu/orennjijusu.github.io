@@ -50,8 +50,14 @@
 </div>
 <div class="layout">
 <section class="editor card" aria-labelledby="previewTitle">
-<div class="card-head"><h2 id="previewTitle">画布预览</h2><div class="switch" aria-label="预览视图"><button data-view="both" aria-pressed="true">对照</button><button data-view="source" aria-pressed="false">原图</button><button data-view="output" aria-pressed="false">输出</button></div></div>
-<div class="stage" id="stage" data-view="both">
+<div class="card-head preview-head"><h2 id="previewTitle">画布预览</h2>
+  <div class="switch" role="group" aria-label="预览视图"><button data-view="both" aria-pressed="true">对照</button><button data-view="source" aria-pressed="false">原图</button><button data-view="output" aria-pressed="false">输出</button></div>
+  <div class="switch" id="layoutSwitch" role="group" aria-label="对照布局">
+    <button type="button" data-layout="horizontal" aria-controls="stage" aria-pressed="true">左右布局</button>
+    <button type="button" data-layout="vertical" aria-controls="stage" aria-pressed="false">上下布局</button>
+  </div>
+</div>
+<div class="stage" id="stage" data-view="both" data-layout="horizontal">
 <figure class="pane source-pane"><figcaption><i></i> 输入原图</figcaption><div class="mount"><div class="preview-layer"><canvas id="source" aria-label="原图裁切预览"></canvas></div></div></figure>
 <figure class="pane result-pane">
   <figcaption><i></i> 墨屏效果</figcaption>
@@ -165,6 +171,10 @@
 <label class="check"><input type="checkbox" id="sleep" checked> 发送成功后休眠</label>
 <div id="serialState" role="status"></div><progress id="progress" max="1" value="0" hidden></progress><button id="cancel" hidden>取消发送</button><details id="console" hidden><summary>设备日志</summary><pre id="log"></pre></details></div>
 </aside>
-</div><footer><span><i></i> 转换图片仅在此浏览器内处理</span><span>EINK PicTransfer</span></footer>
+</div><footer><span><i></i> 转换图片仅在此浏览器内处理</span>
+  <div class="release-info"><span>EINK PicTransfer · <strong>V0.0.6</strong></span>
+    <span><span id="releaseLabel">线上 V0.0.5 更新于</span> <time id="releaseTime" datetime="2026-12-01T09:21:35+08:00">2026-12-01 09:21:35（北京时间）</time></span>
+  </div>
+</footer>
 </main>
 </body></html>
